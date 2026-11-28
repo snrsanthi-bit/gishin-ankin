@@ -9,14 +9,32 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ClientMessage, RoomView, SeatView } from "@gishin-ankin/server/protocol";
 import { useGame, type MoneyCheck, type Status } from "./useGame.ts";
+import { useAuth, type AuthOptions, type Me } from "./useAuth.ts";
 import { clockwise, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan } from "./format.ts";
 
 type MatchView = Extract<RoomView, { phase: "playing" | "finished" }>;
 type Send = (m: ClientMessage) => void;
 
 export function App() {
-  const g = useGame();
-  if (!g.view) return <Title status={g.status} onStart={g.start} />;
+  const auth = useAuth();
+  const g = useGame(() => void auth.refresh());
+  const signedIn = auth.state.kind === "in";
+  const { stop } = g;
+  // ログインが切れたら、接続もやめる
+  useEffect(() => {
+    if (!signedIn) stop();
+  }, [signedIn, stop]);
+
+  switch (auth.state.kind) {
+    case "loading":
+      return <main className="screen center" />;
+    case "offline":
+      return <Offline onRetry={() => void auth.refresh()} />;
+    case "out":
+      return <Login options={auth.state.options} error={auth.error} onDevLogin={(name) => void auth.loginDev(name)} />;
+  }
+  const me = auth.state.me;
+  if (!g.view) return <Title me={me} status={g.status} onStart={g.start} onLogout={() => void auth.logout()} />;
   if (g.view.phase === "waiting") return <Waiting joined={g.view.joined} players={g.view.players} status={g.status} />;
   return (
     <Table
@@ -32,14 +50,57 @@ export function App() {
   );
 }
 
-function Title({ status, onStart }: { status: Status; onStart: () => void }) {
+function Login(props: { options: AuthOptions; error: string | null; onDevLogin: (name: string) => void }) {
+  const [name, setName] = useState("");
+  const { options } = props;
   return (
     <main className="screen center">
       <h1 className="logo">疑心暗金</h1>
       <p className="lead">4人で出資額を決め合う心理戦</p>
-      <button className="primary big" onClick={onStart} disabled={status !== "idle"}>
+      {options.dev && (
+        <form
+          className="login-dev"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) props.onDevLogin(name);
+          }}
+        >
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="名前" maxLength={20} autoFocus />
+          <button className="primary" type="submit" disabled={!name.trim()}>
+            ログイン（開発用）
+          </button>
+        </form>
+      )}
+      {!options.dev && !options.discord && <p className="hint">ログインの準備中です</p>}
+      {props.error && <p className="hint error-text">{props.error}</p>}
+    </main>
+  );
+}
+
+function Offline({ onRetry }: { onRetry: () => void }) {
+  return (
+    <main className="screen center">
+      <h1 className="logo">疑心暗金</h1>
+      <p className="lead">サーバーにつながりません</p>
+      <button onClick={onRetry}>もう一度</button>
+    </main>
+  );
+}
+
+function Title(props: { me: Me; status: Status; onStart: () => void; onLogout: () => void }) {
+  return (
+    <main className="screen center">
+      <h1 className="logo">疑心暗金</h1>
+      <p className="lead">4人で出資額を決め合う心理戦</p>
+      <button className="primary big" onClick={props.onStart} disabled={props.status !== "idle"}>
         試合を探す
       </button>
+      <p className="hint account-line">
+        {props.me.displayName} さん
+        <button className="small" onClick={props.onLogout}>
+          ログアウト
+        </button>
+      </p>
     </main>
   );
 }
