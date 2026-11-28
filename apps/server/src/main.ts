@@ -1,48 +1,91 @@
 /**
- * サーバー本体：HTTP と WebSocket（/ws）で受け付け、Hub に渡す。
+ * サーバー本体：HTTP（ログインなど）と WebSocket（/ws、試合）で受け付ける。
  *
- *   pnpm dev:server                      ポート8787で起動（ファイルを変えると自動で再起動）
+ *   pnpm dev:server                      ポート8787で起動（ファイルを変えると自動で再起動。開発用の仮ログインが使える）
  *   PORT=9000 THINK_SEC=20 pnpm dev:server   ポートと出資受付時間を変える（動作確認用）
  *   REVEAL_SEC=3 pnpm dev:server             締め切りから結果表示までの間（秒）
+ *
+ * 設定（環境変数。apps/server/.env に書いておける。.env.example を参照）
+ *   DATABASE_URL     PostgreSQL の接続先。なければメモリに持つ（再起動で消える）
+ *   DEV_LOGIN=1      開発用の仮ログインを使えるようにする（公開する環境では付けない）
+ *   COOKIE_SECURE=1  https で配信するとき
+ *   ALLOWED_ORIGINS  WebSocket をつないでよい、別の場所の画面（カンマ区切り）
  */
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import { AuthService } from "./auth/auth.ts";
 import { Hub, type Conn } from "./hub.ts";
+import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
+import { MemoryStore } from "./store/memory.ts";
+import type { Store } from "./store/types.ts";
 
-const port = Number(process.env["PORT"] ?? 8787);
-const thinkSec = Number(process.env["THINK_SEC"] ?? DEFAULT_ROOM_CONFIG.thinkMs / 1000);
-const revealSec = Number(process.env["REVEAL_SEC"] ?? DEFAULT_ROOM_CONFIG.revealDelayMs / 1000);
+const env = process.env;
+const port = Number(env["PORT"] ?? 8787);
+const thinkSec = Number(env["THINK_SEC"] ?? DEFAULT_ROOM_CONFIG.thinkMs / 1000);
+const revealSec = Number(env["REVEAL_SEC"] ?? DEFAULT_ROOM_CONFIG.revealDelayMs / 1000);
+const devLogin = env["DEV_LOGIN"] === "1";
+const secureCookie = env["COOKIE_SECURE"] === "1";
+const allowedOrigins = (env["ALLOWED_ORIGINS"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+async function openStore(): Promise<{ store: Store; label: string }> {
+  const url = env["DATABASE_URL"];
+  if (!url) return { store: new MemoryStore(), label: "メモリ（再起動で消えます）" };
+  const { PostgresStore } = await import("./store/postgres.ts");
+  return { store: new PostgresStore(url), label: "PostgreSQL" };
+}
+
+const { store, label } = await openStore();
+const auth = new AuthService(store);
 
 const hub = new Hub({
   roomConfig: { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 },
 });
 
-const server = createServer((req, res) => {
-  if (req.url === "/health") {
-    res.writeHead(200, { "content-type": "text/plain" }).end("ok");
-    return;
-  }
-  res.writeHead(404).end();
-});
+const server = createServer(createHttpHandler({ auth, devLogin, secureCookie }));
 
 // 1メッセージは小さいJSONだけなので、大きすぎるものは受け付けない
-const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 4 * 1024 });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
 
-wss.on("connection", (ws) => {
-  const conn: Conn = {
-    send: (text) => {
-      if (ws.readyState === ws.OPEN) ws.send(text);
-    },
+// つなぐ前に、ログインしているかを確かめる。誰の接続かはここで決まる
+server.on("upgrade", (req, socket, head) => {
+  const reject = (status: string) => {
+    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
   };
-  ws.on("message", (data) => hub.handle(conn, String(data), Date.now()));
-  ws.on("close", () => hub.disconnect(conn));
-  ws.on("error", () => hub.disconnect(conn));
+  if ((req.url ?? "").split("?")[0] !== "/ws") return reject("404 Not Found");
+  if (!originAllowed(req, allowedOrigins)) return reject("403 Forbidden");
+
+  auth.resolve(sessionToken(req), new Date()).then(
+    (account) => {
+      if (!account) return reject("401 Unauthorized");
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const conn: Conn = {
+          send: (text) => {
+            if (ws.readyState === ws.OPEN) ws.send(text);
+          },
+        };
+        hub.attach(conn, account.id);
+        ws.on("message", (data) => hub.handle(conn, String(data), Date.now()));
+        ws.on("close", () => hub.disconnect(conn));
+        ws.on("error", () => hub.disconnect(conn));
+      });
+    },
+    (error: unknown) => {
+      console.error(error);
+      reject("500 Internal Server Error");
+    },
+  );
 });
 
 // 締め切りと結果表示の時刻を細かく拾うため、短い間隔で回す
 setInterval(() => hub.tick(Date.now()), 100);
 
+// 期限切れのセッションを1時間ごとに消す
+setInterval(() => {
+  auth.deleteExpiredSessions(new Date()).catch((error: unknown) => console.error(error));
+}, 60 * 60 * 1000).unref();
+
 server.listen(port, () => {
-  console.log(`サーバー起動：ws://localhost:${port}/ws（出資受付 ${thinkSec}秒、結果表示まで ${revealSec}秒）`);
+  console.log(`サーバー起動：http://localhost:${port}（出資受付 ${thinkSec}秒、結果表示まで ${revealSec}秒）`);
+  console.log(`保存先：${label}${devLogin ? "／開発用の仮ログイン：あり" : ""}`);
 });

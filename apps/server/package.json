@@ -7,8 +7,8 @@
     "./protocol": "./src/protocol.ts"
   },
   "scripts": {
-    "dev": "node --watch --disable-warning=ExperimentalWarning src/main.ts",
-    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "dev": "DEV_LOGIN=1 node --watch --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/main.ts",
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/main.ts",
     "bots": "node --disable-warning=ExperimentalWarning src/dev/bots.ts",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",

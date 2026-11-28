@@ -1,10 +1,10 @@
 /**
  * 接続と部屋の受付係。WebSocket ライブラリには依存しない（Conn は send だけを持つ）。
+ * - 接続ごとに、誰の接続か（ログインしたアカウントの id）を attach で決める。プレイヤーの id は送られてきたものを使わない
  * - 入室してきた人を、空きのある待機中の部屋に入れる（なければ作る）
  * - メッセージを部屋の操作に変える
  * - 状態が変わったら、その部屋の全員に、それぞれの見え方で画面情報を送る
  */
-import { randomUUID } from "node:crypto";
 import { DEFAULT_ROOM_CONFIG, Room, type RoomConfig } from "./room.ts";
 import { parseClientMessage, type ServerMessage } from "./protocol.ts";
 
@@ -16,37 +16,48 @@ export type HubOptions = {
   roomConfig?: RoomConfig;
   /** 部屋ごとの乱数の種。テストで固定するときに使う */
   seed?: number;
-  newId?: () => string;
 };
 
 export class Hub {
   private readonly roomConfig: RoomConfig;
   private seed: number;
-  private readonly newId: () => string;
   private rooms: Room[] = [];
   private readonly roomOf = new Map<string, Room>();
   private readonly connsOf = new Map<string, Set<Conn>>();
+  /** 接続 → プレイヤー（アカウント）の id。つないだ時点で決まる */
   private readonly playerOf = new Map<Conn, string>();
 
   constructor(options: HubOptions = {}) {
     this.roomConfig = options.roomConfig ?? DEFAULT_ROOM_CONFIG;
     this.seed = options.seed ?? Math.floor(Math.random() * 1e9);
-    this.newId = options.newId ?? randomUUID;
   }
 
   get roomCount(): number {
     return this.rooms.length;
   }
 
+  /** 接続が誰のものかを決める（ログインの確認が済んだ接続だけを渡す） */
+  attach(conn: Conn, playerId: string): void {
+    const prev = this.playerOf.get(conn);
+    if (prev === playerId) return;
+    if (prev) this.disconnect(conn);
+    this.playerOf.set(conn, playerId);
+    const conns = this.connsOf.get(playerId) ?? new Set<Conn>();
+    conns.add(conn);
+    this.connsOf.set(playerId, conns);
+  }
+
   handle(conn: Conn, raw: string, now: number): void {
     const msg = parseClientMessage(raw);
     if (!msg) return send(conn, { type: "error", message: "メッセージの形が正しくありません" });
 
-    if (msg.type === "join") return this.join(conn, msg.playerId, now);
-
     const id = this.playerOf.get(conn);
-    const room = id ? this.roomOf.get(id) : undefined;
-    if (!id || !room) return send(conn, { type: "error", message: "先に入室してください" });
+    if (!id) return send(conn, { type: "error", message: "ログインしてください" });
+
+    if (msg.type === "join") return this.join(conn, id, now);
+
+    const room = this.roomOf.get(id);
+    if (!room) return send(conn, { type: "error", message: "先に入室してください" });
 
     switch (msg.type) {
       case "input": {
@@ -104,12 +115,7 @@ export class Hub {
     this.cleanup();
   }
 
-  private join(conn: Conn, requestedId: string | undefined, now: number): void {
-    const prev = this.playerOf.get(conn);
-    if (prev && prev !== requestedId) this.disconnect(conn);
-
-    // MVPではログインがないので、playerId を知っていれば入り直せる（推測されにくいランダムなidを使う）
-    const id = requestedId ?? this.newId();
+  private join(conn: Conn, id: string, now: number): void {
     let room = this.roomOf.get(id);
     if (room?.phase === "finished") {
       this.roomOf.delete(id);
@@ -124,12 +130,7 @@ export class Hub {
       this.roomOf.set(id, room);
     }
 
-    this.playerOf.set(conn, id);
-    const conns = this.connsOf.get(id) ?? new Set<Conn>();
-    conns.add(conn);
-    this.connsOf.set(id, conns);
-
-    send(conn, { type: "welcome", playerId: id });
+    send(conn, { type: "welcome" });
     this.broadcast(room, now);
     if (room.phase !== "waiting") send(conn, { type: "chatHistory", messages: room.chatHistory() });
   }
