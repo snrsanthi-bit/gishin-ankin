@@ -8,7 +8,8 @@ export type Me = { displayName: string };
 
 export type AuthState =
   | { kind: "loading" }
-  | { kind: "in"; me: Me }
+  /** playing：試合の途中（リロードしたあとなど）。画面は自動で試合に戻る */
+  | { kind: "in"; me: Me; playing: boolean }
   | { kind: "out"; options: AuthOptions }
   | { kind: "offline" };
 
@@ -37,7 +38,8 @@ export function useAuth() {
     try {
       const me = await fetchJson("/api/me");
       if (me.status === 200) {
-        setState({ kind: "in", me: (me.body as { account: Me }).account });
+        const body = me.body as { account: Me; playing?: boolean };
+        setState({ kind: "in", me: body.account, playing: body.playing === true });
         return;
       }
       const options = await fetchJson("/api/auth-options");

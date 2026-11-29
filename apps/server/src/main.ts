@@ -42,7 +42,11 @@ const hub = new Hub({
   roomConfig: { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 },
 });
 
-const server = createServer(createHttpHandler({ auth, devLogin, secureCookie }));
+
+
+const server = createServer(
+  createHttpHandler({ auth, devLogin, secureCookie, isPlaying: (accountId) => hub.isPlaying(accountId) }),
+);
 
 // 1メッセージは小さいJSONだけなので、大きすぎるものは受け付けない
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });

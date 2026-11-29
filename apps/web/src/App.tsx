@@ -19,11 +19,21 @@ export function App() {
   const auth = useAuth();
   const g = useGame(() => void auth.refresh());
   const signedIn = auth.state.kind === "in";
-  const { stop } = g;
+  const { stop, start } = g;
   // ログインが切れたら、接続もやめる
   useEffect(() => {
     if (!signedIn) stop();
   }, [signedIn, stop]);
+
+  // 試合の途中でリロードしたら、自動で試合に戻る（1回だけ。戻れなければタイトルのまま）
+  const resumed = useRef(false);
+  const playing = auth.state.kind === "in" && auth.state.playing;
+  useEffect(() => {
+    if (playing && !resumed.current) {
+      resumed.current = true;
+      start();
+    }
+  }, [playing, start]);
 
   switch (auth.state.kind) {
     case "loading":
@@ -34,6 +44,13 @@ export function App() {
       return <Login options={auth.state.options} error={auth.error} onDevLogin={(name) => void auth.loginDev(name)} />;
   }
   const me = auth.state.me;
+  if (!g.view && auth.state.playing && g.status !== "idle") {
+    return (
+      <main className="screen center">
+        <p className="lead">試合に戻っています…</p>
+      </main>
+    );
+  }
   if (!g.view) return <Title me={me} status={g.status} onStart={g.start} onLogout={() => void auth.logout()} />;
   if (g.view.phase === "waiting") return <Waiting joined={g.view.joined} players={g.view.players} status={g.status} />;
   return (

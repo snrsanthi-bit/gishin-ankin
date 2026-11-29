@@ -137,6 +137,17 @@ test("待機中に切断すると部屋から外れる", () => {
   assert.deepEqual(b.last("view")?.view, { phase: "waiting", joined: 1, players: 4 });
 });
 
+test("試合の途中かどうか（待機中・終わった後は途中ではない）", () => {
+  const hub = hubWith();
+  const a = fresh(hub);
+  send(hub, a, { type: "join" });
+  assert.equal(hub.isPlaying(a.id), false);
+  const conns = fourJoined(hub);
+  assert.equal(hub.isPlaying(a.id), true);
+  assert.equal(hub.isPlaying((conns[0] as FakeConn).id), true);
+  assert.equal(hub.isPlaying("nobody"), false);
+});
+
 test("ログインしていない接続は何もできない", () => {
   const hub = hubWith();
   const c = new FakeConn();

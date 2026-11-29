@@ -32,6 +32,11 @@ export class Hub {
     this.seed = options.seed ?? Math.floor(Math.random() * 1e9);
   }
 
+  /** 試合の途中か（リロードしたあと、自動で試合に戻すかどうかに使う） */
+  isPlaying(playerId: string): boolean {
+    return this.roomOf.get(playerId)?.phase === "playing";
+  }
+
   get roomCount(): number {
     return this.rooms.length;
   }

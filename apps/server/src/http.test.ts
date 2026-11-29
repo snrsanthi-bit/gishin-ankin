@@ -6,9 +6,13 @@ import { AuthService } from "./auth/auth.ts";
 import { createHttpHandler, originAllowed } from "./http.ts";
 import { MemoryStore } from "./store/memory.ts";
 
+let everyonePlaying = false;
+
 async function serve(devLogin: boolean): Promise<{ server: Server; base: string }> {
   const auth = new AuthService(new MemoryStore());
-  const server = createServer(createHttpHandler({ auth, devLogin, secureCookie: false }));
+  const server = createServer(
+    createHttpHandler({ auth, devLogin, secureCookie: false, isPlaying: () => everyonePlaying }),
+  );
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return { server, base: `http://127.0.0.1:${port}` };
@@ -44,7 +48,7 @@ describe("HTTP（仮ログインあり）", () => {
 
     const me = await fetch(`${base}/api/me`, { headers: { cookie } });
     assert.equal(me.status, 200);
-    assert.deepEqual(await me.json(), { account: { displayName: "たろう" } });
+    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false });
 
     const out = await postJson(`${base}/auth/logout`, {}, cookie);
     assert.equal(out.status, 200);
@@ -62,6 +66,18 @@ describe("HTTP（仮ログインあり）", () => {
     });
     assert.equal(form.status, 415);
     assert.equal((await postJson(`${base}/auth/dev`, { name: "x".repeat(5000) })).status, 413);
+  });
+
+  test("試合の途中なら /api/me で分かる（リロードしたあと試合に戻るため）", async () => {
+    const cookie = cookieOf(await postJson(`${base}/auth/dev`, { name: "じろう" }));
+    const me = async () => ((await (await fetch(`${base}/api/me`, { headers: { cookie } })).json()) as { playing: boolean }).playing;
+    assert.equal(await me(), false);
+    everyonePlaying = true;
+    try {
+      assert.equal(await me(), true);
+    } finally {
+      everyonePlaying = false;
+    }
   });
 
   test("使えるログインの方法を返す", async () => {

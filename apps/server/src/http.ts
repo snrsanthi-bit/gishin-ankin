@@ -4,7 +4,7 @@
  *   GET  /api/auth-options   使えるログインの方法
  *   POST /auth/dev           開発用の仮ログイン（DEV_LOGIN=1 のときだけ）
  *   POST /auth/logout        ログアウト
- *   GET  /api/me             自分のアカウント
+ *   GET  /api/me             自分のアカウントと、試合の途中か
  *
  * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
  */
@@ -19,6 +19,8 @@ export type HttpOptions = {
   devLogin: boolean;
   /** https で配信するときは true（クッキーに Secure を付ける） */
   secureCookie: boolean;
+  /** 試合の途中か（リロードしたあと、画面が自動で試合に戻るために使う） */
+  isPlaying?: (accountId: string) => boolean;
   now?: () => Date;
 };
 
@@ -43,7 +45,7 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
       if (method === "GET" && path === "/api/me") {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
-        return json(res, 200, { account: publicAccount(account) });
+        return json(res, 200, { account: publicAccount(account), playing: options.isPlaying?.(account.id) ?? false });
       }
 
       if (method === "POST" && path === "/auth/dev") {
