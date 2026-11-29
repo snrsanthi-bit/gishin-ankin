@@ -102,6 +102,18 @@ input.invalid {
 .lead {
   color: var(--muted);
 }
+.login-dev {
+  display: flex;
+  gap: 8px;
+}
+.account-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.error-text {
+  color: var(--bad);
+}
 .waiting-seats {
   display: flex;
   gap: 12px;

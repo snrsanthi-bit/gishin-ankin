@@ -13,8 +13,8 @@ export const MAX_RAW_CHAT_LENGTH = 2000;
 
 /** ブラウザ → サーバー */
 export type ClientMessage =
-  /** 入室。前回もらった playerId を渡すと、同じ席に入り直せる */
-  | { type: "join"; playerId?: string }
+  /** 入室。誰かはログイン状態でサーバーが決める。続いている試合があれば同じ席に戻る */
+  | { type: "join" }
   | { type: "input"; amount: number }
   | { type: "confirm"; confirmed: boolean }
   | { type: "checkMoney"; seat: number }
@@ -24,8 +24,8 @@ export type ClientMessage =
 
 /** サーバー → ブラウザ */
 export type ServerMessage =
-  /** 入室できた。playerId は保存しておき、再接続のときに渡す */
-  | { type: "welcome"; playerId: string }
+  /** 入室できた */
+  | { type: "welcome" }
   /** 画面に出す情報。now はサーバーの時刻（締め切りまでの残り時間の計算用） */
   | { type: "view"; view: RoomView; now: number }
   | { type: "moneyCheck"; seat: number; money: number }
@@ -46,11 +46,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (typeof data !== "object" || data === null) return null;
   const m = data as Record<string, unknown>;
   switch (m["type"]) {
-    case "join": {
-      const id = m["playerId"];
-      if (id === undefined) return { type: "join" };
-      return typeof id === "string" && /^[\w-]{1,64}$/.test(id) ? { type: "join", playerId: id } : null;
-    }
+    case "join":
+      return { type: "join" };
     case "input":
       return typeof m["amount"] === "number" ? { type: "input", amount: m["amount"] } : null;
     case "confirm":

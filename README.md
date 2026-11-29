@@ -8,9 +8,10 @@
 packages/
   rules/   ルールエンジン（1ゲームの計算、試合終了から次の入場までの処理）、Bot、1試合の進行、ターミナル版。画面・サーバーに依存しない
 apps/
-  server/  サーバー。試合の部屋（room.ts）、接続の受付（hub.ts）、WebSocket（main.ts）、DBの読み書き（store/）
+  server/  サーバー。試合の部屋（room.ts）、接続の受付（hub.ts）、HTTP（http.ts）、ログイン（auth/）、
+           WebSocket（main.ts）、DBの読み書き（store/）
            migrations/ に表の作成・変更のSQL
-  web/     React の画面（Vite）。開発中は /ws をサーバーへ中継する
+  web/     React の画面（Vite）。開発中は /ws・/auth・/api をサーバーへ中継する
 ```
 
 - 言語：TypeScript。Node.js 22 の型の取り除き機能で、ビルドせずにそのまま実行する
@@ -33,8 +34,11 @@ pnpm dev:web     # 画面だけ起動
 pnpm bots        # 起動中のサーバーにBotを3体つなぐ（--n=4 でBotだけの試合）
 ```
 
+初めての準備：`cp apps/server/.env.example apps/server/.env`（サーバーが開発用DBを使う。なければメモリに持ち、止めると消える）。
+`pnpm dev` では開発用の仮ログイン（名前を入れるだけ）が使える。公開する環境（`pnpm start`）では使えない。
+
 動作確認のときは `THINK_SEC=20 pnpm dev` のように、出資受付の時間を短くできる。締め切りから結果表示までの間は `REVEAL_SEC`（初期値2.5秒）。
-ひとりで試すときは、ブラウザで「試合を探す」を押してから、別のターミナルで `pnpm bots` を実行する（ブラウザ1つ＋Bot3体で試合が始まる）。
+ひとりで試すときは、ブラウザで「試合を探す」を押してから、別のターミナルで `pnpm bots` を実行する（ブラウザ1つ＋Bot3体で試合が始まる）。Botも仮ログインでログインしてからつなぐ。
 
 `pnpm play --seed=42` で同じ試合をもう一度、`pnpm play --bots=smart,grudger,allIn` でBotを指定できる。
 Botの種類：`allIn`（毎回全額）、`freeRider`（毎回0円）、`random`（ばらばら）、`grudger`（裏切られたら1回仕返し）、`smart`（協力しつつDraw直前に裏切ることがある）
