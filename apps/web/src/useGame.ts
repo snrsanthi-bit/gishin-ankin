@@ -6,7 +6,7 @@
  *   最初の接続なら止まり、試合の途中でのつなぎ直しなら試し続ける（ログインが切れていたら、呼んだ側が stop する）
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatMessage, ClientMessage, RoomView, ServerMessage } from "@gishin-ankin/server/protocol";
+import type { ChatMessage, ClientMessage, RoomView, ServerMessage, SettlementView } from "@gishin-ankin/server/protocol";
 
 // ログインを入れる前は、ブラウザに playerId を保存していた。もう使わないので消しておく
 try {
@@ -23,6 +23,8 @@ export function useGame(onConnectFailed?: () => void) {
   const [view, setView] = useState<RoomView | null>(null);
   const [checks, setChecks] = useState<MoneyCheck[]>([]);
   const [chat, setChat] = useState<ChatMessage[]>([]);
+  /** 試合後の処理の結果（利息・返済・次の参加費）。試合が終わって少しあとに届く */
+  const [settlement, setSettlement] = useState<SettlementView | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** サーバー時刻 − 手元の時刻（残り時間の計算用） */
   const [offset, setOffset] = useState(0);
@@ -62,6 +64,7 @@ export function useGame(onConnectFailed?: () => void) {
           if (newMatch) {
             setChecks([]);
             setChat([]);
+            setSettlement(null);
           }
           viewRef.current = msg.view;
           setView(msg.view);
@@ -78,6 +81,20 @@ export function useGame(onConnectFailed?: () => void) {
           break;
         case "chatHistory":
           setChat(msg.messages);
+          break;
+        case "settlement":
+          setSettlement(msg.settlement);
+          break;
+        case "left":
+          // 部屋から外された（試合を始められなかったなど）。タイトルへ戻る
+          wanted.current = false;
+          viewRef.current = null;
+          setView(null);
+          setChecks([]);
+          setChat([]);
+          setSettlement(null);
+          setStatus("idle");
+          sock.close();
           break;
         case "error":
           setError(msg.message);
@@ -125,6 +142,7 @@ export function useGame(onConnectFailed?: () => void) {
     setView(null);
     setChecks([]);
     setChat([]);
+    setSettlement(null);
     setStatus("idle");
   }, []);
 
@@ -142,5 +160,5 @@ export function useGame(onConnectFailed?: () => void) {
 
   const sendChat = useCallback((text: string) => send({ type: "chat", text }), [send]);
 
-  return { status, view, checks, chat, error, offset, start, stop, send, sendChat };
+  return { status, view, checks, chat, settlement, error, offset, start, stop, send, sendChat };
 }
