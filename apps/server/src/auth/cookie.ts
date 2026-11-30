@@ -45,3 +45,19 @@ export function serializeSessionCookie(token: string, options: CookieOptions): s
 export function clearSessionCookie(secure: boolean): string {
   return serializeSessionCookie("", { maxAgeSec: 0, secure });
 }
+
+/** Discord ログインの途中で使う、使い捨ての印（state）。Discord から戻ってくるまでの10分だけ有効 */
+export const OAUTH_STATE_COOKIE = "oauth_state";
+const OAUTH_STATE_PATH = "/auth/discord";
+
+export function serializeOAuthStateCookie(state: string, secure: boolean): string {
+  const parts = [
+    `${OAUTH_STATE_COOKIE}=${encodeURIComponent(state)}`,
+    `Path=${OAUTH_STATE_PATH}`,
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${state ? 600 : 0}`,
+  ];
+  if (secure) parts.push("Secure");
+  return parts.join("; ");
+}

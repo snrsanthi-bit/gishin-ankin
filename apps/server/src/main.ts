@@ -7,6 +7,7 @@
  *
  * 設定（環境変数。apps/server/.env に書いておける。.env.example を参照）
  *   DATABASE_URL     PostgreSQL の接続先。なければメモリに持つ（再起動で消える）
+ *   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET / DISCORD_REDIRECT_URI   Discord でログイン（3つそろえば使える）
  *   DEV_LOGIN=1      開発用の仮ログインを使えるようにする（公開する環境では付けない）
  *   COOKIE_SECURE=1  https で配信するとき
  *   ALLOWED_ORIGINS  WebSocket をつないでよい、別の場所の画面（カンマ区切り）
@@ -14,6 +15,7 @@
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { AuthService } from "./auth/auth.ts";
+import { DiscordOAuth, discordConfigFromEnv } from "./auth/discord.ts";
 import { Hub, type Conn } from "./hub.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
@@ -37,6 +39,8 @@ async function openStore(): Promise<{ store: Store; label: string }> {
 
 const { store, label } = await openStore();
 const auth = new AuthService(store);
+const discordConfig = discordConfigFromEnv(env);
+const discord = discordConfig ? new DiscordOAuth(discordConfig) : null;
 
 const hub = new Hub({
   roomConfig: { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 },
@@ -45,7 +49,7 @@ const hub = new Hub({
 
 
 const server = createServer(
-  createHttpHandler({ auth, devLogin, secureCookie, isPlaying: (accountId) => hub.isPlaying(accountId) }),
+  createHttpHandler({ auth, devLogin, discord, secureCookie, isPlaying: (accountId) => hub.isPlaying(accountId) }),
 );
 
 // 1メッセージは小さいJSONだけなので、大きすぎるものは受け付けない
@@ -91,5 +95,6 @@ setInterval(() => {
 
 server.listen(port, () => {
   console.log(`サーバー起動：http://localhost:${port}（出資受付 ${thinkSec}秒、結果表示まで ${revealSec}秒）`);
-  console.log(`保存先：${label}${devLogin ? "／開発用の仮ログイン：あり" : ""}`);
+  const logins = [discord ? "Discord" : null, devLogin ? "開発用の仮ログイン" : null].filter(Boolean).join("・");
+  console.log(`保存先：${label}／ログイン：${logins || "なし（設定を確かめてください）"}`);
 });

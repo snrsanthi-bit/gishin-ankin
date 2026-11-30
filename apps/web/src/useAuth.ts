@@ -30,9 +30,24 @@ const postJson = (url: string, body: unknown) =>
 const errorOf = (body: unknown, fallback: string) =>
   typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : fallback;
 
+/** Discord から戻ってきたときの結果（/?login=failed など）。読んだら URL から消す */
+function takeLoginResult(): string | null {
+  const params = new URLSearchParams(location.search);
+  const result = params.get("login");
+  if (result === null) return null;
+  params.delete("login");
+  const rest = params.toString();
+  history.replaceState(null, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+  if (result === "cancelled") return "Discordでのログインをやめました";
+  return "Discordでログインできませんでした。もう一度試してください";
+}
+
+// ページを開いたときに1回だけ読む（React の開発モードで2回呼ばれても困らないように、ここで読む）
+const initialLoginResult = takeLoginResult();
+
 export function useAuth() {
   const [state, setState] = useState<AuthState>({ kind: "loading" });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialLoginResult);
 
   const refresh = useCallback(async () => {
     try {
