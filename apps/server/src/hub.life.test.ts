@@ -1,0 +1,162 @@
+/**
+ * Hub と人生のお金（LifeService）をつないだときのテスト。メモリ版のストアを使う
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Hub, type Conn, type LifeGate } from "./hub.ts";
+import { Archive } from "./life/archive.ts";
+import { LifeService } from "./life/service.ts";
+import type { ServerMessage } from "./protocol.ts";
+import { DEFAULT_ROOM_CONFIG } from "./room.ts";
+import { MemoryStore } from "./store/memory.ts";
+
+class FakeConn implements Conn {
+  readonly id: string;
+  readonly inbox: ServerMessage[] = [];
+  constructor(id: string) {
+    this.id = id;
+  }
+  send(text: string): void {
+    this.inbox.push(JSON.parse(text) as ServerMessage);
+  }
+  last<T extends ServerMessage["type"]>(type: T): Extract<ServerMessage, { type: T }> | undefined {
+    for (let i = this.inbox.length - 1; i >= 0; i--) {
+      const m = this.inbox[i];
+      if (m?.type === type) return m as Extract<ServerMessage, { type: T }>;
+    }
+    return undefined;
+  }
+}
+
+const T0 = Date.parse("2026-11-30T00:00:00Z");
+const IDS = ["a", "b", "c", "d"];
+
+async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) {
+  const store = new MemoryStore();
+  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
+  const archive = new Archive(store);
+  await store.tx(async (tx) => {
+    for (const id of IDS) await tx.createAccount({ id, discordId: `dev:${id}`, displayName: id, createdAt: new Date(T0) });
+  });
+  for (const id of IDS) await lives.currentLife(id, new Date(T0));
+  let m = 0;
+  const life: LifeGate = gate?.(lives, archive) ?? {
+    checkEntry: (id) => lives.checkEntry(id),
+    startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
+    finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    saveChat: (chat) => archive.saveChat(chat),
+  };
+  const hub = new Hub({
+    seed: 1,
+    life,
+    newMatchId: () => `m${++m}`,
+    roomConfig: { ...DEFAULT_ROOM_CONFIG, revealDelayMs: 0 },
+  });
+  const conns = IDS.map((id) => {
+    const c = new FakeConn(id);
+    hub.attach(c, id);
+    return c;
+  });
+  const send = (c: Conn, msg: object) => hub.handle(c, JSON.stringify(msg), T0);
+  const cash = async (id: string) => (await store.tx((tx) => tx.findLatestLife(id)))?.cash;
+  return { store, lives, hub, conns, send, cash };
+}
+
+test("4人そろうと参加費を払い、全員が全額出資を5回続けると Draw。試合後の処理の結果が届く", async () => {
+  const { hub, conns, send, cash, store } = await setup();
+  for (const c of conns) await send(c, { type: "join" });
+  await hub.idle();
+  assert.equal(await cash("a"), 200);
+  assert.equal(conns[0]?.last("view")?.view.phase, "playing");
+
+  for (let g = 0; g < 5; g++) {
+    for (const c of conns) {
+      const v = c.last("view")?.view;
+      assert.ok(v && v.phase === "playing");
+      await send(c, { type: "input", amount: v.you.money });
+      await send(c, { type: "confirm", confirmed: true });
+    }
+  }
+  await hub.idle();
+  const view = conns[0]?.last("view")?.view;
+  assert.ok(view && view.phase === "finished" && view.finished?.draw);
+
+  for (const c of conns) {
+    const s = c.last("settlement")?.settlement;
+    assert.ok(s, `${c.id} に結果が届く`);
+    assert.equal(s.nextFee, 100, "Draw なので次の参加費は100万ちょうど");
+    assert.equal(s.lifeEnded, false);
+    assert.equal(s.cash, 200 + s.moneyOut);
+    assert.equal(await cash(c.id), s.cash);
+  }
+  assert.equal((await store.tx((tx) => tx.getMatch("m1")))?.status, "finished");
+  assert.equal((await store.tx((tx) => tx.getMatch("m1")))?.record.games.length, 5);
+});
+
+test("人生が終わっている人・参加費を払えない人は、試合を探せない", async () => {
+  const { conns, send, store } = await setup();
+  await store.tx(async (tx) => {
+    const life = await tx.findAliveLife("a");
+    assert.ok(life);
+    await tx.updateLife({ ...life, status: "ended", endedAt: new Date(T0) });
+  });
+  const a = conns[0] as FakeConn;
+  await send(a, { type: "join" });
+  assert.match(a.last("error")?.message ?? "", /人生が終わっています/);
+  assert.equal(a.last("view"), undefined);
+});
+
+test("試合の途中で入り直すときは、もう一度払わない", async () => {
+  const { hub, conns, send, cash } = await setup();
+  for (const c of conns) await send(c, { type: "join" });
+  await hub.idle();
+  const a = conns[0] as FakeConn;
+  hub.disconnect(a);
+  const again = new FakeConn("a");
+  hub.attach(again, "a");
+  await send(again, { type: "join" });
+  await hub.idle();
+  assert.equal(again.last("view")?.view.phase, "playing");
+  assert.equal(await cash("a"), 200);
+});
+
+test("参加費を払えなかったら試合を取りやめ、全員をタイトルへ戻す", async () => {
+  const { hub, conns, send, cash } = await setup((lives, archive) => ({
+    checkEntry: (id) => lives.checkEntry(id),
+    startMatch: async () => {
+      throw new Error("わざと失敗");
+    },
+    finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    saveChat: (chat) => archive.saveChat(chat),
+  }));
+  const original = console.error;
+  console.error = () => {};
+  try {
+    for (const c of conns) await send(c, { type: "join" });
+    await hub.idle();
+  } finally {
+    console.error = original;
+  }
+  for (const c of conns) {
+    assert.ok(c.last("left"), `${c.id} はタイトルへ`);
+    assert.match(c.last("error")?.message ?? "", /始められませんでした/);
+  }
+  assert.equal(await cash("a"), 300);
+  assert.equal(hub.isPlaying("a"), false);
+});
+
+test("試合中のチャットを運営用に保存する。伏せ字にしたときだけ元の文章を残す", async () => {
+  const { hub, conns, send, store } = await setup();
+  for (const c of conns) await send(c, { type: "join" });
+  await send(conns[0] as Conn, { type: "chat", text: "よろしく" });
+  await send(conns[1] as Conn, { type: "chat", text: "090-1234-5678 に電話して" });
+  await hub.idle();
+  const saved = await store.tx((tx) => tx.listChatMessages("m1"));
+  assert.deepEqual(
+    saved.map((m) => [m.accountId, m.text, m.original]),
+    [
+      ["a", "よろしく", null],
+      ["b", "＊＊＊ に電話して", "090-1234-5678 に電話して"],
+    ],
+  );
+});

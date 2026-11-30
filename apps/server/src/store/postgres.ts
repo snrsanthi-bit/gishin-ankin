@@ -333,6 +333,14 @@ class PostgresTx implements Tx {
     return r && toLife(r);
   }
 
+  async findLatestLife(accountId: string): Promise<Life | null> {
+    const r = await this.one<LifeRow>(
+      "SELECT * FROM lives WHERE account_id = $1 ORDER BY started_at DESC, id DESC LIMIT 1",
+      [accountId],
+    );
+    return r && toLife(r);
+  }
+
   async lockLives(ids: readonly string[]): Promise<Life[]> {
     if (ids.length === 0) return [];
     // いつも id の順に固定する（行の取り合いで止まり合わないように）

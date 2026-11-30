@@ -17,6 +17,8 @@ import { WebSocketServer } from "ws";
 import { AuthService } from "./auth/auth.ts";
 import { DiscordOAuth, discordConfigFromEnv } from "./auth/discord.ts";
 import { Hub, type Conn } from "./hub.ts";
+import { Archive } from "./life/archive.ts";
+import { LifeService } from "./life/service.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -42,14 +44,34 @@ const auth = new AuthService(store);
 const discordConfig = discordConfigFromEnv(env);
 const discord = discordConfig ? new DiscordOAuth(discordConfig) : null;
 
+const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
+const archive = new Archive(store);
+
+// 前回止まったときに終わっていなかった試合を無効にし、入場前の状態に戻す
+const voided = await lives.voidUnfinished(new Date());
+if (voided > 0) console.log(`終わっていなかった試合を ${voided} 件、無効にしました（参加費は払い戻し）`);
+
 const hub = new Hub({
   roomConfig: { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 },
+  life: {
+    checkEntry: (accountId) => lives.checkEntry(accountId),
+    startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
+    finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    saveChat: (chat) => archive.saveChat(chat),
+  },
 });
 
 
 
 const server = createServer(
-  createHttpHandler({ auth, devLogin, discord, secureCookie, isPlaying: (accountId) => hub.isPlaying(accountId) }),
+  createHttpHandler({
+    auth,
+    devLogin,
+    discord,
+    secureCookie,
+    lives,
+    isPlaying: (accountId) => hub.isPlaying(accountId),
+  }),
 );
 
 // 1メッセージは小さいJSONだけなので、大きすぎるものは受け付けない
@@ -73,7 +95,9 @@ server.on("upgrade", (req, socket, head) => {
           },
         };
         hub.attach(conn, account.id);
-        ws.on("message", (data) => hub.handle(conn, String(data), Date.now()));
+        ws.on("message", (data) => {
+          hub.handle(conn, String(data), Date.now()).catch((error: unknown) => console.error(error));
+        });
         ws.on("close", () => hub.disconnect(conn));
         ws.on("error", () => hub.disconnect(conn));
       });
@@ -88,10 +112,12 @@ server.on("upgrade", (req, socket, head) => {
 // 締め切りと結果表示の時刻を細かく拾うため、短い間隔で回す
 setInterval(() => hub.tick(Date.now()), 100);
 
-// 期限切れのセッションを1時間ごとに消す
-setInterval(() => {
-  auth.deleteExpiredSessions(new Date()).catch((error: unknown) => console.error(error));
-}, 60 * 60 * 1000).unref();
+// 保存期間を過ぎたチャットと、期限切れのセッションを1時間ごとに消す
+const cleanup = () => {
+  archive.cleanup(new Date()).catch((error: unknown) => console.error(error));
+};
+cleanup();
+setInterval(cleanup, 60 * 60 * 1000).unref();
 
 server.listen(port, () => {
   console.log(`サーバー起動：http://localhost:${port}（出資受付 ${thinkSec}秒、結果表示まで ${revealSec}秒）`);

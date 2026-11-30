@@ -168,6 +168,17 @@ export function storeContract(name: string, factory: StoreFactory): void {
         assert.equal(alive?.id, "life-1b");
       });
 
+      test("いちばん新しい人生（終わったものを含む）を探せる", async () => {
+        assert.equal(await store.tx((tx) => tx.findLatestLife("acc-1")), null);
+        await seed(1);
+        await store.tx(async (tx) => {
+          await tx.updateLife({ ...life(1), status: "ended", endedAt: at(60) });
+        });
+        assert.equal((await store.tx((tx) => tx.findLatestLife("acc-1")))?.status, "ended");
+        await store.tx((tx) => tx.createLife(life(1, { id: "life-1b", startedAt: at(61) })));
+        assert.equal((await store.tx((tx) => tx.findLatestLife("acc-1")))?.id, "life-1b");
+      });
+
       test("終わった人生は試合に入っていられない", async () => {
         await seed(1);
         await store.tx((tx) => tx.createMatch(match("m1")));

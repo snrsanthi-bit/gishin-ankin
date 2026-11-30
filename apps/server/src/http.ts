@@ -6,7 +6,8 @@
  *   GET  /auth/discord/callback  Discord から戻ってくるところ。ログインして / へ
  *   POST /auth/dev           開発用の仮ログイン（DEV_LOGIN=1 のときだけ）
  *   POST /auth/logout        ログアウト
- *   GET  /api/me             自分のアカウントと、試合の途中か
+ *   GET  /api/me             自分のアカウント、試合の途中か、今の人生のお金（初めてなら最初の人生を作る）
+ *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
  *
  * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
  */
@@ -22,6 +23,7 @@ import {
   serializeSessionCookie,
 } from "./auth/cookie.ts";
 import type { DiscordOAuth } from "./auth/discord.ts";
+import type { LifeService } from "./life/service.ts";
 import type { Account } from "./store/types.ts";
 
 export type HttpOptions = {
@@ -35,6 +37,8 @@ export type HttpOptions = {
   secureCookie: boolean;
   /** 試合の途中か（リロードしたあと、画面が自動で試合に戻るために使う） */
   isPlaying?: (accountId: string) => boolean;
+  /** 人生のお金。なければ /api/me に人生を含めない */
+  lives?: LifeService;
   now?: () => Date;
 };
 
@@ -62,7 +66,22 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
       if (method === "GET" && path === "/api/me") {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
-        return json(res, 200, { account: publicAccount(account), playing: options.isPlaying?.(account.id) ?? false });
+        const life = options.lives ? options.lives.view(await options.lives.currentLife(account.id, now())) : null;
+        return json(res, 200, {
+          account: publicAccount(account),
+          playing: options.isPlaying?.(account.id) ?? false,
+          life,
+        });
+      }
+
+      if (method === "POST" && path === "/api/lives") {
+        const body = await readJson(req);
+        if (!body.ok) return json(res, body.status, { error: body.error });
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        if (!options.lives) return json(res, 404, { error: "見つかりません" });
+        const life = await options.lives.startNewLife(account.id, now());
+        return json(res, 200, { life: options.lives.view(life) });
       }
 
       if (method === "GET" && path === "/auth/discord") {

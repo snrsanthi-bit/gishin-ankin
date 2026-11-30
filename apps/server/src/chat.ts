@@ -44,7 +44,8 @@ export type ChatMessage = {
 };
 
 /** 運営用：元の文章も持つ */
-export type StoredChatMessage = ChatMessage & { original: string; playerId: string };
+/** 運営用の記録。masked：伏せ字にしたか（していなければ、DBには元の文章を残さない） */
+export type StoredChatMessage = ChatMessage & { original: string; playerId: string; masked: boolean };
 
 export type CleanResult = { ok: true; text: string; masked: boolean } | { ok: false; error: string };
 
