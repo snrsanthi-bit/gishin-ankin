@@ -2,21 +2,35 @@
  * HTTP の入口（設計：claude/設計_epic-life.md 6章）
  *   GET  /health             動いているか
  *   GET  /api/auth-options   使えるログインの方法
+ *   GET  /auth/discord       Discord でログイン（Discord の確認画面へ送る）
+ *   GET  /auth/discord/callback  Discord から戻ってくるところ。ログインして / へ
  *   POST /auth/dev           開発用の仮ログイン（DEV_LOGIN=1 のときだけ）
  *   POST /auth/logout        ログアウト
  *   GET  /api/me             自分のアカウントと、試合の途中か
  *
  * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
  */
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { AuthService, cleanDevName } from "./auth/auth.ts";
-import { SESSION_COOKIE, clearSessionCookie, parseCookies, serializeSessionCookie } from "./auth/cookie.ts";
+import {
+  OAUTH_STATE_COOKIE,
+  SESSION_COOKIE,
+  clearSessionCookie,
+  parseCookies,
+  serializeOAuthStateCookie,
+  serializeSessionCookie,
+} from "./auth/cookie.ts";
+import type { DiscordOAuth } from "./auth/discord.ts";
 import type { Account } from "./store/types.ts";
 
 export type HttpOptions = {
   auth: AuthService;
   /** 開発用の仮ログインを使えるようにするか（公開する環境では false） */
   devLogin: boolean;
+  /** Discord でログイン。設定がなければ null */
+  discord?: DiscordOAuth | null;
+  newState?: () => string;
   /** https で配信するときは true（クッキーに Secure を付ける） */
   secureCookie: boolean;
   /** 試合の途中か（リロードしたあと、画面が自動で試合に戻るために使う） */
@@ -30,22 +44,55 @@ export type HttpHandler = (req: IncomingMessage, res: ServerResponse) => Promise
 
 export function createHttpHandler(options: HttpOptions): HttpHandler {
   const now = options.now ?? (() => new Date());
+  const newState = options.newState ?? (() => randomBytes(24).toString("base64url"));
   const { auth } = options;
+  const discord = options.discord ?? null;
 
   return async (req, res) => {
-    const path = (req.url ?? "/").split("?")[0];
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const path = url.pathname;
     const method = req.method ?? "GET";
     try {
       if (method === "GET" && path === "/health") return text(res, 200, "ok");
 
       if (method === "GET" && path === "/api/auth-options") {
-        return json(res, 200, { dev: options.devLogin, discord: false });
+        return json(res, 200, { dev: options.devLogin, discord: discord !== null });
       }
 
       if (method === "GET" && path === "/api/me") {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
         return json(res, 200, { account: publicAccount(account), playing: options.isPlaying?.(account.id) ?? false });
+      }
+
+      if (method === "GET" && path === "/auth/discord") {
+        if (!discord) return json(res, 404, { error: "見つかりません" });
+        const state = newState();
+        res.setHeader("set-cookie", serializeOAuthStateCookie(state, options.secureCookie));
+        return redirect(res, discord.authorizeUrl(state));
+      }
+
+      if (method === "GET" && path === "/auth/discord/callback") {
+        if (!discord) return json(res, 404, { error: "見つかりません" });
+        const expected = parseCookies(req.headers.cookie).get(OAUTH_STATE_COOKIE);
+        const state = url.searchParams.get("state");
+        const code = url.searchParams.get("code");
+        const cookies = [serializeOAuthStateCookie("", options.secureCookie)]; // 印は1回で使い捨て
+        // 断られた（error=access_denied など）・印が合わない・code がない → ログインせずに戻す
+        if (url.searchParams.has("error")) return redirect(res, "/?login=cancelled", cookies);
+        if (!expected || !state || !sameText(expected, state) || !code) return redirect(res, "/?login=failed", cookies);
+        let user;
+        try {
+          user = await discord.userFromCode(code);
+        } catch (error) {
+          console.error(error);
+          return redirect(res, "/?login=failed", cookies);
+        }
+        const login = await auth.loginExternal(user.id, user.displayName, now());
+        cookies.push(
+          serializeSessionCookie(login.token, { maxAgeSec: auth.sessionTtlMs / 1000, secure: options.secureCookie }),
+        );
+        return redirect(res, "/", cookies);
       }
 
       if (method === "POST" && path === "/auth/dev") {
@@ -125,6 +172,18 @@ async function readJson(req: IncomingMessage): Promise<BodyResult> {
   } catch {
     return { ok: false, status: 400, error: "JSON の形が正しくありません" };
   }
+}
+
+function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function redirect(res: ServerResponse, location: string, cookies: string[] = []): void {
+  if (cookies.length > 0) res.setHeader("set-cookie", cookies);
+  res.writeHead(302, { location, "cache-control": "no-store" });
+  res.end();
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {

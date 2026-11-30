@@ -36,6 +36,7 @@ pnpm bots        # 起動中のサーバーにBotを3体つなぐ（--n=4 でBot
 
 初めての準備：`cp apps/server/.env.example apps/server/.env`（サーバーが開発用DBを使う。なければメモリに持ち、止めると消える）。
 `pnpm dev` では開発用の仮ログイン（名前を入れるだけ）が使える。公開する環境（`pnpm start`）では使えない。
+Discordでログインするには、`apps/server/.env` に `DISCORD_CLIENT_ID`・`DISCORD_CLIENT_SECRET`・`DISCORD_REDIRECT_URI` を書く（.env.example を参照）。
 
 動作確認のときは `THINK_SEC=20 pnpm dev` のように、出資受付の時間を短くできる。締め切りから結果表示までの間は `REVEAL_SEC`（初期値2.5秒）。
 ひとりで試すときは、ブラウザで「試合を探す」を押してから、別のターミナルで `pnpm bots` を実行する（ブラウザ1つ＋Bot3体で試合が始まる）。Botも仮ログインでログインしてからつなぐ。

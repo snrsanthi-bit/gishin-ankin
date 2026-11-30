@@ -74,6 +74,11 @@ function Login(props: { options: AuthOptions; error: string | null; onDevLogin: 
     <main className="screen center">
       <h1 className="logo">疑心暗金</h1>
       <p className="lead">4人で出資額を決め合う心理戦</p>
+      {options.discord && (
+        <a className="button primary big" href="/auth/discord">
+          Discordでログイン
+        </a>
+      )}
       {options.dev && (
         <form
           className="login-dev"
@@ -82,8 +87,14 @@ function Login(props: { options: AuthOptions; error: string | null; onDevLogin: 
             if (name.trim()) props.onDevLogin(name);
           }}
         >
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="名前" maxLength={20} autoFocus />
-          <button className="primary" type="submit" disabled={!name.trim()}>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="名前"
+            maxLength={20}
+            autoFocus={!options.discord}
+          />
+          <button className={options.discord ? undefined : "primary"} type="submit" disabled={!name.trim()}>
             ログイン（開発用）
           </button>
         </form>

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
 import { AuthService } from "./auth/auth.ts";
+import { DiscordOAuth } from "./auth/discord.ts";
 import { createHttpHandler, originAllowed } from "./http.ts";
 import { MemoryStore } from "./store/memory.ts";
 
@@ -108,4 +109,103 @@ test("WebSocket の Origin：同じ場所か、許可したものだけ。ない
   assert.equal(originAllowed(req({ host: "a", origin: "https://ok.example" }), ["https://ok.example"]), true);
   assert.equal(originAllowed(req({ host: "localhost:8787" })), true);
   assert.equal(originAllowed(req({ host: "x", origin: "not a url" })), false);
+});
+
+describe("HTTP（Discord でログイン）", () => {
+  let server: Server;
+  let base: string;
+  let discordIdSeq = 0;
+  // Discord の代わり：code="good" なら本人の情報を返す
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/oauth2/token")) {
+      const code = new URLSearchParams(String(init?.body)).get("code");
+      return code === "good"
+        ? new Response(JSON.stringify({ access_token: "at" }), { status: 200 })
+        : new Response("{}", { status: 400 });
+    }
+    return new Response(JSON.stringify({ id: String(1000 + discordIdSeq), username: "taro", global_name: "たろう" }));
+  }) as typeof fetch;
+
+  before(async () => {
+    const auth = new AuthService(new MemoryStore());
+    const discord = new DiscordOAuth(
+      { clientId: "cid", clientSecret: "secret", redirectUri: "http://localhost:5173/auth/discord/callback" },
+      fakeFetch,
+    );
+    server = createServer(
+      createHttpHandler({ auth, devLogin: false, discord, secureCookie: false, newState: () => "state-1" }),
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(() => server.close());
+
+  const get = (path: string, cookie?: string) =>
+    fetch(`${base}${path}`, { redirect: "manual", headers: cookie ? { cookie } : {} });
+  const setCookies = (res: Response) => res.headers.getSetCookie();
+
+  test("使えるログインの方法に Discord が出る", async () => {
+    assert.deepEqual(await (await fetch(`${base}/api/auth-options`)).json(), { dev: false, discord: true });
+  });
+
+  test("/auth/discord は Discord の確認画面へ送り、使い捨ての印をクッキーに入れる", async () => {
+    const res = await get("/auth/discord");
+    assert.equal(res.status, 302);
+    const location = new URL(res.headers.get("location") ?? "");
+    assert.equal(location.host, "discord.com");
+    assert.equal(location.searchParams.get("state"), "state-1");
+    const [stateCookie] = setCookies(res);
+    assert.match(stateCookie ?? "", /^oauth_state=state-1; Path=\/auth\/discord; HttpOnly; SameSite=Lax; Max-Age=600/);
+  });
+
+  test("戻ってきたら印を確かめてログインし、/ へ戻す。印は消す", async () => {
+    discordIdSeq = 1;
+    const res = await get("/auth/discord/callback?code=good&state=state-1", "oauth_state=state-1");
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), "/");
+    const cookies = setCookies(res);
+    assert.ok(cookies.some((c) => /^oauth_state=; .*Max-Age=0/.test(c)), "印を消す");
+    const session = cookies.find((c) => c.startsWith("sid="))?.split(";")[0] ?? "";
+    assert.ok(session.length > 4);
+
+    const me = await fetch(`${base}/api/me`, { headers: { cookie: session } });
+    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false });
+
+    // 同じ Discord アカウントでもう一度ログインすると、同じアカウント
+    const again = await get("/auth/discord/callback?code=good&state=state-1", "oauth_state=state-1");
+    assert.ok(setCookies(again).some((c) => c.startsWith("sid=")));
+  });
+
+  test("印が合わない・ない、code がない、断られた、code が無効 → ログインしない", async () => {
+    const cases: [string, string | undefined, string][] = [
+      ["/auth/discord/callback?code=good&state=state-1", "oauth_state=other", "/?login=failed"],
+      ["/auth/discord/callback?code=good&state=state-1", undefined, "/?login=failed"],
+      ["/auth/discord/callback?state=state-1", "oauth_state=state-1", "/?login=failed"],
+      ["/auth/discord/callback?error=access_denied&state=state-1", "oauth_state=state-1", "/?login=cancelled"],
+      ["/auth/discord/callback?code=bad&state=state-1", "oauth_state=state-1", "/?login=failed"],
+    ];
+    const original = console.error;
+    console.error = () => {}; // code が無効なときのログを黙らせる
+    try {
+      for (const [path, cookie, location] of cases) {
+        const res = await get(path, cookie);
+        assert.equal(res.status, 302, path);
+        assert.equal(res.headers.get("location"), location, path);
+        assert.ok(!setCookies(res).some((c) => c.startsWith("sid=")), `${path} でログインしてしまった`);
+      }
+    } finally {
+      console.error = original;
+    }
+  });
+});
+
+test("Discord の設定がなければ、Discord の入口は 404", async () => {
+  const { server, base } = await serve(true);
+  try {
+    assert.equal((await fetch(`${base}/auth/discord`, { redirect: "manual" })).status, 404);
+    assert.equal((await fetch(`${base}/auth/discord/callback?code=x&state=y`, { redirect: "manual" })).status, 404);
+  } finally {
+    server.close();
+  }
 });

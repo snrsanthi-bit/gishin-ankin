@@ -34,20 +34,34 @@ button {
   color: var(--text);
   cursor: pointer;
 }
-button:hover:not(:disabled) {
+/* リンクをボタンの見た目にする（Discordでログイン など、別のページへ移るもの） */
+a.button {
+  display: inline-block;
+  font: inherit;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #2a2e36;
+  color: var(--text);
+  text-decoration: none;
+}
+button:hover:not(:disabled),
+a.button:hover {
   border-color: var(--accent);
 }
 button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-button.primary {
+button.primary,
+a.button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #1a1a1a;
   font-weight: bold;
 }
-button.big {
+button.big,
+a.button.big {
   font-size: 1.15rem;
   padding: 12px 32px;
 }
