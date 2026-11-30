@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, test } from "node:test";
 import { AuthService } from "./auth/auth.ts";
 import { DiscordOAuth } from "./auth/discord.ts";
+import { DEFAULT_CONFIG } from "@gishin-ankin/rules";
+import { LifeService } from "./life/service.ts";
 import { createHttpHandler, originAllowed } from "./http.ts";
 import { MemoryStore } from "./store/memory.ts";
 
@@ -49,7 +51,7 @@ describe("HTTP（仮ログインあり）", () => {
 
     const me = await fetch(`${base}/api/me`, { headers: { cookie } });
     assert.equal(me.status, 200);
-    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false });
+    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false, life: null });
 
     const out = await postJson(`${base}/auth/logout`, {}, cookie);
     assert.equal(out.status, 200);
@@ -170,7 +172,7 @@ describe("HTTP（Discord でログイン）", () => {
     assert.ok(session.length > 4);
 
     const me = await fetch(`${base}/api/me`, { headers: { cookie: session } });
-    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false });
+    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false, life: null });
 
     // 同じ Discord アカウントでもう一度ログインすると、同じアカウント
     const again = await get("/auth/discord/callback?code=good&state=state-1", "oauth_state=state-1");
@@ -205,6 +207,29 @@ test("Discord の設定がなければ、Discord の入口は 404", async () => 
   try {
     assert.equal((await fetch(`${base}/auth/discord`, { redirect: "manual" })).status, 404);
     assert.equal((await fetch(`${base}/auth/discord/callback?code=x&state=y`, { redirect: "manual" })).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test("人生のお金：/api/me で今の人生が分かり（初めてなら作る）、/api/lives で新しい人生を始める", async () => {
+  const store = new MemoryStore();
+  const auth = new AuthService(store);
+  const lives = new LifeService(store, DEFAULT_CONFIG);
+  const server = createServer(createHttpHandler({ auth, devLogin: true, secureCookie: false, lives }));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const cookie = cookieOf(await postJson(`${base}/auth/dev`, { name: "たろう" }));
+    const me = (await (await fetch(`${base}/api/me`, { headers: { cookie } })).json()) as {
+      life: { status: string; cash: number; nextFee: number };
+    };
+    assert.deepEqual([me.life.status, me.life.cash, me.life.nextFee], ["alive", 300, 100]);
+
+    const started = await postJson(`${base}/api/lives`, {}, cookie);
+    assert.equal(started.status, 200);
+    assert.equal(((await started.json()) as { life: { cash: number } }).life.cash, 300);
+    assert.equal((await postJson(`${base}/api/lives`, {})).status, 401);
   } finally {
     server.close();
   }

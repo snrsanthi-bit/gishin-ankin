@@ -4,9 +4,11 @@
  */
 import type { RoomView } from "./room.ts";
 import type { ChatMessage } from "./chat.ts";
+import type { SettlementView } from "./life/types.ts";
 
 export type { RoomView, SeatView, LastGameView, FinishedView } from "./room.ts";
 export type { ChatMessage } from "./chat.ts";
+export type { LifeView, SettlementView } from "./life/types.ts";
 
 /** 受け付ける生の文字数の上限（整形・文字数チェックの前に、極端に長いものを弾く） */
 export const MAX_RAW_CHAT_LENGTH = 2000;
@@ -33,6 +35,10 @@ export type ServerMessage =
   | { type: "chat"; message: ChatMessage }
   /** 入室・入り直しのときに、それまでのチャットをまとめて送る */
   | { type: "chatHistory"; messages: ChatMessage[] }
+  /** 試合後の処理の結果（本人にだけ）。試合が終わって少しあとに届く */
+  | { type: "settlement"; settlement: SettlementView }
+  /** 部屋から外された（試合を始められなかったなど）。タイトルに戻る */
+  | { type: "left" }
   | { type: "error"; message: string };
 
 /** 受け取った文字列を ClientMessage として読む。形がおかしければ null */

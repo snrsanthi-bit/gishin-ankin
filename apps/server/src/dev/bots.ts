@@ -64,7 +64,27 @@ async function connectBot(name: string, kind: BotKind) {
   ws.on("error", (e) => console.error(`${name}：接続できません（${e.message}）`));
   ws.on("message", (data) => {
     const msg = JSON.parse(String(data)) as ServerMessage;
-    if (msg.type === "error") console.log(`${name}：${msg.message}`);
+    if (msg.type === "error") {
+      console.log(`${name}：${msg.message}`);
+      // 人生が終わっていたら、新しい人生を始めてから探し直す
+      if (/人生が終わっています/.test(msg.message)) {
+        fetch(`${httpBase}/api/lives`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie },
+          body: "{}",
+        })
+          .then(() => send({ type: "join" }))
+          .catch((e: unknown) => console.error(`${name}：新しい人生を始められません（${String(e)}）`));
+      }
+      return;
+    }
+    if (msg.type === "settlement") {
+      const s = msg.settlement;
+      console.log(
+        `${name}：人生所持金 ${s.cash}万・借金 ${s.debt}万・次の参加費 ${s.nextFee}万${s.lifeEnded ? "（人生終了）" : ""}`,
+      );
+      return;
+    }
     if (msg.type !== "view") return;
     const v = msg.view;
     if (v.phase === "waiting") return;

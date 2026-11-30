@@ -150,6 +150,21 @@ class MemoryTx implements Tx {
     return null;
   }
 
+  async findLatestLife(accountId: string): Promise<Life | null> {
+    let latest: Life | null = null;
+    for (const life of this.s.lives.values()) {
+      if (life.accountId !== accountId) continue;
+      if (
+        !latest ||
+        life.startedAt > latest.startedAt ||
+        (life.startedAt.getTime() === latest.startedAt.getTime() && life.id > latest.id)
+      ) {
+        latest = life;
+      }
+    }
+    return latest ? copy(latest) : null;
+  }
+
   async lockLives(ids: readonly string[]): Promise<Life[]> {
     return [...new Set(ids)]
       .sort()

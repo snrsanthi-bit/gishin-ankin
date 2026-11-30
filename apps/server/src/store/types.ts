@@ -144,6 +144,8 @@ export interface Tx {
   createLife(life: Life): Promise<void>;
   getLife(id: string): Promise<Life | null>;
   findAliveLife(accountId: string): Promise<Life | null>;
+  /** いちばん新しい人生（終わったものを含む）。人生がまだなければ null */
+  findLatestLife(accountId: string): Promise<Life | null>;
   /**
    * 人生を固定して読む（同じ人生を読もうとする別のトランザクションは、このトランザクションが終わるまで待つ）。
    * 見つからない id は結果に含めない。順番は id の順
