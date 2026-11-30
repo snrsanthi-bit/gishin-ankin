@@ -10,6 +10,9 @@ import { randomUUID } from "node:crypto";
 import { enterMatch, isInDanger, nextFeeOf, settleMatch, type RulesConfig } from "@gishin-ankin/rules";
 import type { MatchSummary } from "../room.ts";
 import type { Life, MatchKind, Tx, Store } from "../store/types.ts";
+import type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
+
+export type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
 
 /** チュートリアルができるまでの、新しい人生のスタート資金（万円）。決定：設計_epic-life 2章 */
 export const DEFAULT_START_CASH = 300;
@@ -21,41 +24,6 @@ export type LifeServiceOptions = {
   startCash?: number;
   newId?: () => string;
 };
-
-/** 画面に出す、人生のお金の状態 */
-export type LifeView = {
-  status: Life["status"];
-  cash: number;
-  debt: number;
-  interestAccYen: number;
-  nextFee: number;
-  /** 借入の上限（基本の限度額＋担保） */
-  borrowingCap: number;
-  /** 安全／危険（借金が基本の限度額を超えている） */
-  danger: boolean;
-  /** 次の試合で借りることになる額 */
-  borrowNext: number;
-  matchesPlayed: number;
-  inMatch: boolean;
-};
-
-/** 試合後の処理の結果（本人にだけ送る） */
-export type SettlementView = {
-  /** 持ち帰った試合内所持金 */
-  moneyOut: number;
-  interestAdded: number;
-  repaid: number;
-  /** 次の参加費と、その内訳（上乗せ分・端数の割引） */
-  nextFee: number;
-  surcharge: number;
-  discount: number;
-  lifeEnded: boolean;
-  cash: number;
-  debt: number;
-  interestAccYen: number;
-};
-
-export type SeatPlayer = { seat: number; accountId: string };
 
 export class LifeService {
   private readonly store: Store;

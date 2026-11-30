@@ -9,7 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { ChatToSave } from "./life/archive.ts";
-import type { SeatPlayer, SettlementView } from "./life/service.ts";
+import type { SeatPlayer, SettlementView } from "./life/types.ts";
 import { DEFAULT_ROOM_CONFIG, Room, type MatchSummary, type RoomConfig } from "./room.ts";
 import { parseClientMessage, type ServerMessage } from "./protocol.ts";
 
