@@ -2,14 +2,15 @@
  * ログイン状態。サーバーの /api/me で確かめる（ログインの印はクッキーで、画面からは読めない）
  */
 import { useCallback, useEffect, useState } from "react";
+import type { LifeView } from "@gishin-ankin/server/protocol";
 
 export type AuthOptions = { dev: boolean; discord: boolean };
 export type Me = { displayName: string };
 
 export type AuthState =
   | { kind: "loading" }
-  /** playing：試合の途中（リロードしたあとなど）。画面は自動で試合に戻る */
-  | { kind: "in"; me: Me; playing: boolean }
+  /** playing：試合の途中（リロードしたあとなど）。画面は自動で試合に戻る。life：今の人生のお金 */
+  | { kind: "in"; me: Me; playing: boolean; life: LifeView | null }
   | { kind: "out"; options: AuthOptions }
   | { kind: "offline" };
 
@@ -53,8 +54,8 @@ export function useAuth() {
     try {
       const me = await fetchJson("/api/me");
       if (me.status === 200) {
-        const body = me.body as { account: Me; playing?: boolean };
-        setState({ kind: "in", me: body.account, playing: body.playing === true });
+        const body = me.body as { account: Me; playing?: boolean; life?: LifeView | null };
+        setState({ kind: "in", me: body.account, playing: body.playing === true, life: body.life ?? null });
         return;
       }
       const options = await fetchJson("/api/auth-options");
@@ -90,5 +91,17 @@ export function useAuth() {
     }
   }, [refresh]);
 
-  return { state, error, refresh, loginDev, logout };
+  /** 人生が終わったあと、新しい人生を始める */
+  const startNewLife = useCallback(async () => {
+    setError(null);
+    try {
+      const r = await postJson("/api/lives", {});
+      if (r.status !== 200) setError(errorOf(r.body, "新しい人生を始められませんでした"));
+    } catch {
+      setError("サーバーにつながりません");
+    }
+    await refresh();
+  }, [refresh]);
+
+  return { state, error, refresh, loginDev, logout, startNewLife };
 }

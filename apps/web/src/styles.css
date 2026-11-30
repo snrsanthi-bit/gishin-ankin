@@ -675,3 +675,426 @@ input.invalid {
     max-width: 85%;
   }
 }
+
+.life-detail {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.life-detail dt {
+  color: var(--muted);
+}
+.life-detail dd {
+  margin: 0;
+}
+.muted {
+  color: var(--muted);
+}
+.state.safe {
+  color: var(--good);
+}
+.state.danger,
+.bad,
+.borrow {
+  color: var(--bad);
+}
+
+/* 人生終了 */
+.life-ended .logo {
+  color: var(--bad);
+}
+.life-ended .life-detail {
+  margin: 8px 0 16px;
+}
+
+/* 試合結果の、人生のお金の欄 */
+.settlement {
+  flex-basis: 100%;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.settlement .life-detail {
+  grid-template-columns: repeat(2, max-content 1fr);
+  font-size: 0.92rem;
+}
+.settlement.ended {
+  border-top-color: var(--bad);
+}
+.life-ended-note {
+  margin: 8px 0 0;
+  color: var(--bad);
+  font-weight: bold;
+}
+@media (max-width: 760px) {
+  .settlement .life-detail {
+    grid-template-columns: max-content 1fr;
+  }
+}
+
+/* ロビー＝部屋（UI規則：ロビー）。部屋は16:9の舞台、上下に最低限の表示 */
+.room-viewport {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #050608;
+  overflow: hidden;
+}
+.room {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* 空の色（段階ごとに下で上書き） */
+  --sky-top: #6fa8dc;
+  --sky-bottom: #cfe6f7;
+  --sun: #fff3c4;
+  --sun-opacity: 1;
+  --moon-opacity: 0;
+  --sunlight-opacity: 1;
+  --lamp-opacity: 0;
+  --wall: #3d3631;
+  --floor: #2a2421;
+}
+.room.sky-1 {
+  --wall: #37302b;
+  --floor: #26201d;
+  --sky-top: #e9a86b;
+  --sky-bottom: #f7d9a8;
+  --sun: #ffd08a;
+}
+.room.sky-2 {
+  --sky-top: #4b3a6b;
+  --sky-bottom: #c4766a;
+  --sun: #ff9d6b;
+  --sun-opacity: 0.6;
+  --sunlight-opacity: 0.35;
+  --lamp-opacity: 0.6;
+  --wall: #2b2521;
+  --floor: #1e1916;
+}
+.room.sky-3 {
+  --sky-top: #0b1026;
+  --sky-bottom: #1c2547;
+  --sun-opacity: 0;
+  --moon-opacity: 1;
+  --sunlight-opacity: 0;
+  --lamp-opacity: 1;
+  --wall: #1f1b19;
+  --floor: #161210;
+}
+.room-art .sky-top {
+  stop-color: var(--sky-top);
+  transition: stop-color 1.5s;
+}
+.room-art .sky-bottom {
+  stop-color: var(--sky-bottom);
+  transition: stop-color 1.5s;
+}
+.room-art .sun {
+  fill: var(--sun);
+  opacity: var(--sun-opacity);
+  transition: opacity 1.5s;
+}
+.room-art .moon {
+  fill: #e8ecf5;
+  opacity: var(--moon-opacity);
+  transition: opacity 1.5s;
+}
+.room-art .sunlight {
+  opacity: var(--sunlight-opacity);
+  transition: opacity 1.5s;
+}
+.room-art .lamp-glow {
+  opacity: var(--lamp-opacity);
+  transition: opacity 1.5s;
+  pointer-events: none;
+}
+.room-art .wall {
+  fill: var(--wall);
+  transition: fill 1.5s;
+}
+.room-art .floor {
+  fill: var(--floor);
+  transition: fill 1.5s;
+}
+.room-art .baseboard {
+  fill: #151210;
+}
+.room-art .frame {
+  stroke: #3b332d;
+}
+.room-art .door {
+  fill: #3a2c22;
+}
+.room-art .door-panel {
+  fill: #33271e;
+}
+.room-art .knob {
+  fill: var(--accent);
+}
+.room-art .mirror-frame {
+  fill: #5a4a3a;
+}
+.room-art .mirror-glass {
+  fill: #8796a3;
+  opacity: 0.55;
+}
+.room-art .desk {
+  fill: #4a3a2c;
+}
+.room-art .pc {
+  fill: #1a1c20;
+}
+.room-art .pc-screen {
+  fill: #23384a;
+}
+.room-art .shelf-back {
+  fill: #241f1c;
+}
+.room-art .shelf {
+  fill: #4a3a2c;
+}
+
+/* 家具の当たり判定：普段は見えない。触れたとき（ホバー・キーボード・タッチの1回目）だけ金色の縁とテロップ */
+.spot {
+  cursor: pointer;
+  outline: none;
+}
+.furniture-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  transition:
+    fill 0.15s,
+    stroke 0.15s;
+}
+.spot:hover .furniture-hit,
+.spot:focus-visible .furniture-hit,
+.spot.armed .furniture-hit {
+  fill: rgb(212 168 74 / 12%);
+  stroke: rgb(212 168 74 / 75%);
+}
+.telop {
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+  pointer-events: none;
+  overflow: visible;
+}
+.spot:hover .telop,
+.spot:focus-visible .telop,
+.spot.armed .telop {
+  opacity: 1;
+  transform: translateY(0);
+}
+.telop-box {
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+}
+.telop-pill {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: rgb(8 9 12 / 92%);
+  color: var(--text);
+  font-size: 20px;
+}
+.soon {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #2a2e36;
+  color: var(--muted);
+  font-size: 0.75em;
+}
+
+/* 上の表示 */
+.room-hud {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  right: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.room-hud > * {
+  pointer-events: auto;
+}
+.hud-right {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgb(8 9 12 / 85%);
+  backdrop-filter: blur(6px);
+  font-variant-numeric: tabular-nums;
+}
+.hud-logo {
+  color: var(--accent);
+  font-weight: bold;
+  letter-spacing: 0.1em;
+}
+.hud-day {
+  color: var(--muted);
+}
+.hud-state {
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+.hud-state.safe {
+  background: color-mix(in srgb, var(--good) 18%, transparent);
+  color: var(--good);
+}
+.hud-state.danger {
+  background: color-mix(in srgb, var(--bad) 22%, transparent);
+  color: var(--bad);
+}
+.hud-money {
+  color: var(--muted);
+}
+.hud-money strong {
+  color: var(--text);
+}
+.hud-money strong.debt {
+  color: var(--bad);
+}
+.hud-gauge {
+  position: relative;
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: #2a2e36;
+  overflow: hidden;
+}
+.hud-gauge > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--bad);
+  transition: width 0.6s;
+}
+.hud-limit {
+  font-size: 0.85rem;
+}
+.hud-account {
+  color: var(--muted);
+  padding-right: 6px;
+}
+
+/* 下：参加の欄・待機の帯 */
+.room-bar {
+  position: absolute;
+  left: 20px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.bar-panel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 10px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgb(8 9 12 / 88%);
+  backdrop-filter: blur(6px);
+}
+.bar-panel button.primary.big {
+  margin: 0;
+}
+.bar-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+}
+.bar-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.bar-fee {
+  color: var(--accent);
+  font-size: 1.5rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+.bar-sub {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.bar-sub.borrow {
+  color: var(--bad);
+}
+.bar-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bar-search .chairs {
+  display: flex;
+  gap: 6px;
+}
+.bar-search .chair {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.bar-elapsed {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.bar-panel button.rank {
+  display: inline-flex;
+  align-items: center;
+}
+.bar-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-shadow: 0 1px 2px #000;
+}
+.room-error {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #3a2422;
+  color: var(--bad);
+}
+@media (max-width: 760px) {
+  .room-bar {
+    left: 10px;
+    right: 10px;
+  }
+  .bar-panel {
+    flex-wrap: wrap;
+  }
+  .hud-limit,
+  .hud-gauge {
+    display: none;
+  }
+}

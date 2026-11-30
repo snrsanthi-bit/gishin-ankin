@@ -99,6 +99,13 @@ export function useGame(onConnectFailed?: () => void) {
         case "error":
           setError(msg.message);
           setTimeout(() => setError((cur) => (cur === msg.message ? null : cur)), 4000);
+          if (!viewRef.current) {
+            // 入室を断られた（人生が終わっている、参加費を払えないなど）。ロビーに留まる
+            wanted.current = false;
+            ws.current = null;
+            setStatus("idle");
+            sock.close();
+          }
           break;
       }
     };
