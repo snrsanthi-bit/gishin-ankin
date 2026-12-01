@@ -858,6 +858,38 @@ input.invalid {
   fill: #4a3a2c;
 }
 
+/* 画像の部屋：空の切り替え・部屋の暗さ・明かり */
+.room .sky-img {
+  opacity: 0;
+  transition: opacity 1.5s;
+}
+.room .sky-img.on {
+  opacity: 1;
+}
+.room .room-shade {
+  fill: #0a0d1a;
+  opacity: var(--shade, 0);
+  transition: opacity 1.5s;
+  pointer-events: none;
+}
+.room .room-lamp {
+  opacity: var(--lamp-opacity);
+  transition: opacity 1.5s;
+  pointer-events: none;
+}
+.room.photo {
+  --shade: 0;
+}
+.room.photo.sky-1 {
+  --shade: 0.08;
+}
+.room.photo.sky-2 {
+  --shade: 0.3;
+}
+.room.photo.sky-3 {
+  --shade: 0.52;
+}
+
 /* 家具の当たり判定：普段は見えない。触れたとき（ホバー・キーボード・タッチの1回目）だけ金色の縁とテロップ */
 .spot {
   cursor: pointer;

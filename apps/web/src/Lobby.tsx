@@ -6,6 +6,7 @@ import type { LifeView, SettlementView } from "@gishin-ankin/server/protocol";
 import { borrowFor, elapsed, feeBreakdown, man, signedMan, skyStage, type SkyStage } from "./format.ts";
 import type { Me } from "./useAuth.ts";
 import type { Status } from "./useGame.ts";
+import { PHOTO_ROOM, PLACEHOLDER_ROOM, ownedItems, type ItemId, type SpotDef, type SpotId } from "./roomArt.ts";
 
 /** マッチングの待機の様子（試合を探している間） */
 export type Search = { joined: number; players: number } | null;
@@ -178,62 +179,58 @@ function JoinBar(props: {
   );
 }
 
-type HotspotId = "door" | "shelf" | "pc" | "mirror";
-
-type Spot = {
-  id: HotspotId;
-  label: string;
-  soon?: boolean;
-  /** 当たり判定：家具の形に沿った多角形（絵と同じ 1600×900 の座標） */
-  points: string;
-  /** テロップを出す位置（家具の上の真ん中。同じ座標） */
-  telop: [number, number];
-  open?: () => void;
-};
+/** 画像が読み込めるか（public/room/ に置いてあるか） */
+function useImageReady(src: string): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => setReady(true);
+    img.src = src;
+    return () => {
+      img.onload = null;
+    };
+  }, [src]);
+  return ready;
+}
 
 /**
- * 部屋（仮の絵）。絵・当たり判定・テロップを1つのSVGにまとめ、同じ座標（1600×900）で持つ。
+ * 部屋。絵・当たり判定・テロップを1つのSVGにまとめ、同じ座標で持つ。
  * 画面いっぱいに切り抜く（中央基準）ので、画面の形が変わっても当たり判定とテロップは家具からずれない。
- * 端は切れることがあるので、家具は中央の「どの画面でも見える範囲」に置く（4:3〜21:9 で x 200〜1400・y 110〜790。
- * 上の表示と重ならないよう、上は y 170 くらいから）。
- * 家に付いている設備（扉・棚・パソコン）と、持ち物（鏡）を置く。鏡はチュートリアルができるまで最初から持っている扱い
+ * 画像（public/room/）があれば重ねて出し、なければコードで描いた仮の絵にする
  */
 function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined }) {
-  const [armed, setArmed] = useState<HotspotId | null>(null);
+  const [armed, setArmed] = useState<SpotId | null>(null);
   const lastPointer = useRef<string>("mouse");
+  const photo = useImageReady(PHOTO_ROOM.base);
+  const owned = ownedItems(typeof location === "undefined" ? "" : location.search);
+  const art = photo ? PHOTO_ROOM : PLACEHOLDER_ROOM;
   const night = sky >= 2;
 
+  // 持ち物の当たり判定は、持っているときだけ。扉は、探している間は押せない
+  const spots = art.spots
+    .filter((s) => !s.item || owned.has(s.item))
+    .map((s) =>
+      s.id === "door" && !onDoor ? { ...s, label: "扉：試合を探しています", soon: true } : s,
+    );
+
   /** タッチは1回目で名前を出し、2回目で開く。マウス・キーボードはすぐ開く */
-  const activate = (spot: Spot, viaKey = false) => {
+  const activate = (spot: SpotDef, viaKey = false) => {
     if (!viaKey && lastPointer.current === "touch" && armed !== spot.id) {
       setArmed(spot.id);
       return;
     }
     setArmed(spot.soon ? spot.id : null);
-    if (!spot.soon) spot.open?.();
+    if (!spot.soon && spot.id === "door") onDoor?.();
   };
-
-  const spots: Spot[] = [
-    {
-      id: "door",
-      label: onDoor ? "扉：試合に出る" : "扉：試合を探しています",
-      points: "230,240 440,240 440,690 230,690",
-      telop: [335, 225],
-      ...(onDoor ? { open: onDoor } : {}),
-    },
-    { id: "mirror", label: "鏡：プロフィール", soon: true, points: "500,300 520,262 580,262 600,300 600,560 500,560", telop: [550, 245] },
-    { id: "pc", label: "パソコン：通販", soon: true, points: "690,418 870,418 870,560 940,560 940,690 640,690 640,560 690,560", telop: [780, 400] },
-    { id: "shelf", label: "棚：鉱石市場", soon: true, points: "1210,180 1390,180 1390,520 1210,520", telop: [1300, 165] },
-  ];
 
   return (
     <svg
-      className={`room sky-${sky}${night ? " night" : ""}`}
-      viewBox="0 0 1600 900"
+      className={`room sky-${sky}${night ? " night" : ""}${photo ? " photo" : ""}`}
+      viewBox={`0 0 ${art.width} ${art.height}`}
       preserveAspectRatio="xMidYMid slice"
       onClick={() => setArmed(null)}
     >
-      <RoomArt />
+      {photo ? <PhotoArt sky={sky} owned={owned} /> : <RoomArt />}
       {spots.map((s) => (
         <g
           key={s.id}
@@ -267,6 +264,32 @@ function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined
         </g>
       ))}
     </svg>
+  );
+}
+
+/** 画像の部屋：空 → 土台 → 持っている物、の順に重ねる。日暮れ・夜は部屋を少し暗くし、明かりを足す */
+function PhotoArt({ sky, owned }: { sky: SkyStage; owned: Set<ItemId> }) {
+  const { width, height } = PHOTO_ROOM;
+  return (
+    <g aria-hidden="true">
+      <defs>
+        <radialGradient id="photo-lamp" cx="0.55" cy="0.55" r="0.6">
+          <stop offset="0" stopColor="#ffcf8a" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#ffcf8a" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      {PHOTO_ROOM.skies.map((src, i) => (
+        <image key={i} className={i === sky ? "sky-img on" : "sky-img"} href={src} width={width} height={height} />
+      ))}
+      <image href={PHOTO_ROOM.base} width={width} height={height} />
+      {PHOTO_ROOM.items
+        .filter(([id]) => owned.has(id))
+        .map(([id, src]) => (
+          <image key={id} href={src} width={width} height={height} />
+        ))}
+      <rect className="room-shade" width={width} height={height} />
+      <rect className="room-lamp" width={width} height={height} fill="url(#photo-lamp)" />
+    </g>
   );
 }
 
