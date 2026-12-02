@@ -179,6 +179,30 @@ function JoinBar(props: {
   );
 }
 
+/** 上の表示（所持金など）の高さ。テロップがこれより下に出るようにする（画面の px） */
+const HUD_BOTTOM_PX = 64;
+/** テロップの高さ（画面の px） */
+const TELOP_PX = 40;
+
+/**
+ * 絵が画面にどう切り抜かれているか（中央基準で画面いっぱい）。
+ * scale：絵の1単位が画面の何 px か。top：画面の上端が、絵のどこ（絵の座標）にあたるか
+ */
+function useSliceFit(width: number, height: number): { scale: number; top: number } {
+  const measure = () => {
+    if (typeof window === "undefined") return { scale: 1, top: 0 };
+    const scale = Math.max(window.innerWidth / width, window.innerHeight / height);
+    return { scale, top: (height - window.innerHeight / scale) / 2 };
+  };
+  const [fit, setFit] = useState(measure);
+  useEffect(() => {
+    const onResize = () => setFit(measure());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [width, height]);
+  return fit;
+}
+
 /** 画像が読み込めるか（public/room/ に置いてあるか） */
 function useImageReady(src: string): boolean {
   const [ready, setReady] = useState(false);
@@ -205,6 +229,11 @@ function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined
   const owned = ownedItems(typeof location === "undefined" ? "" : location.search);
   const art = photo ? PHOTO_ROOM : PLACEHOLDER_ROOM;
   const night = sky >= 2;
+  // テロップは画面の大きさに関係なく同じ大きさにし、上の表示と重ならない高さに下げる
+  const fit = useSliceFit(art.width, art.height);
+  const telopH = TELOP_PX / fit.scale;
+  const telopW = 800 / fit.scale;
+  const minTelopBottom = fit.top + (HUD_BOTTOM_PX + TELOP_PX + 8) / fit.scale;
 
   // 持ち物の当たり判定は、持っているときだけ。扉は、探している間は押せない
   const spots = art.spots
@@ -228,6 +257,7 @@ function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined
       className={`room sky-${sky}${night ? " night" : ""}${photo ? " photo" : ""}`}
       viewBox={`0 0 ${art.width} ${art.height}`}
       preserveAspectRatio="xMidYMid slice"
+      style={{ ["--telop-scale" as string]: String(fit.scale) }}
       onClick={() => setArmed(null)}
     >
       {photo ? <PhotoArt sky={sky} owned={owned} /> : <RoomArt />}
@@ -253,7 +283,13 @@ function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined
           }}
         >
           <polygon className="furniture-hit" points={s.points} />
-          <foreignObject className="telop" x={s.telop[0] - 300} y={s.telop[1] - 52} width="600" height="52">
+          <foreignObject
+            className="telop"
+            x={s.telop[0] - telopW / 2}
+            y={Math.max(s.telop[1], minTelopBottom) - telopH}
+            width={telopW}
+            height={telopH}
+          >
             <div className="telop-box">
               <span className="telop-pill">
                 {s.label}

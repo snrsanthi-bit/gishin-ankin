@@ -931,16 +931,17 @@ input.invalid {
   justify-content: center;
   align-items: flex-end;
 }
+/* テロップは絵と一緒に拡大されるので、拡大率で割って画面上の大きさをそろえる（--telop-scale は Room が入れる） */
 .telop-pill {
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  padding: 6px 16px;
+  padding: calc(6px / var(--telop-scale, 1)) calc(14px / var(--telop-scale, 1));
   border-radius: 999px;
-  border: 1px solid var(--accent);
+  border: calc(1px / var(--telop-scale, 1)) solid var(--accent);
   background: rgb(8 9 12 / 92%);
   color: var(--text);
-  font-size: 20px;
+  font-size: calc(14px / var(--telop-scale, 1));
 }
 .soon {
   margin-left: 8px;
