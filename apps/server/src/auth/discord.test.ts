@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DiscordOAuth, discordConfigFromEnv } from "./discord.ts";
+import { DiscordOAuth, RELAY_SECRET_HEADER, discordConfigFromEnv } from "./discord.ts";
 
 const config = { clientId: "cid", clientSecret: "secret", redirectUri: "http://localhost:5173/auth/discord/callback" };
 
@@ -67,4 +67,41 @@ test("表示名がなければユーザー名。制御文字は取り、32文字
 test("Discord が断ったり、形がおかしければ失敗する", async () => {
   await assert.rejects(new DiscordOAuth(config, fakeDiscord({ id: "1" }, 400).impl).userFromCode("c"), /トークン/);
   await assert.rejects(new DiscordOAuth(config, fakeDiscord({ id: 1 }).impl).userFromCode("c"), /形/);
+});
+
+test("中継の設定は2つそろったときだけ。片方だけ・http は起動時に止める", () => {
+  const base = { DISCORD_CLIENT_ID: "a", DISCORD_CLIENT_SECRET: "b", DISCORD_REDIRECT_URI: "c" };
+  assert.equal(discordConfigFromEnv(base)?.relay, undefined);
+  assert.deepEqual(discordConfigFromEnv({ ...base, DISCORD_RELAY_URL: "https://r.example.workers.dev/", DISCORD_RELAY_SECRET: "s" })?.relay, {
+    url: "https://r.example.workers.dev",
+    secret: "s",
+  });
+  assert.throws(() => discordConfigFromEnv({ ...base, DISCORD_RELAY_URL: "https://r.example.workers.dev" }));
+  assert.throws(() => discordConfigFromEnv({ ...base, DISCORD_RELAY_SECRET: "s" }));
+  assert.throws(() => discordConfigFromEnv({ ...base, DISCORD_RELAY_URL: "http://r.example", DISCORD_RELAY_SECRET: "s" }));
+});
+
+test("中継を使うときは、中継に合言葉を付けて送る（直接のときは付けない）", async () => {
+  const direct = fakeDiscord({ id: "1", username: "u" });
+  await new DiscordOAuth(config, direct.impl).userFromCode("code");
+  assert.deepEqual(
+    direct.calls.map((c) => c.url),
+    ["https://discord.com/api/oauth2/token", "https://discord.com/api/users/@me"],
+  );
+  assert.ok(direct.calls.every((c) => !(RELAY_SECRET_HEADER in ((c.init?.headers ?? {}) as Record<string, string>))));
+
+  const relayed = fakeDiscord({ id: "1", username: "u" });
+  const oauth = new DiscordOAuth({ ...config, relay: { url: "https://r.example.workers.dev", secret: "s" } }, relayed.impl);
+  assert.equal(oauth.viaRelay, true);
+  const user = await oauth.userFromCode("code");
+  assert.equal(user.id, "1");
+  assert.deepEqual(
+    relayed.calls.map((c) => c.url),
+    ["https://r.example.workers.dev/oauth2/token", "https://r.example.workers.dev/users/@me"],
+  );
+  for (const c of relayed.calls) {
+    const headers = (c.init?.headers ?? {}) as Record<string, string>;
+    assert.equal(headers[RELAY_SECRET_HEADER], "s");
+    assert.ok(headers["authorization"]); // Discord に渡す認証はそのまま
+  }
 });

@@ -8,6 +8,7 @@
  * 設定（環境変数。apps/server/.env に書いておける。.env.example を参照）
  *   DATABASE_URL     PostgreSQL の接続先。なければメモリに持つ（再起動で消える）
  *   DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET / DISCORD_REDIRECT_URI   Discord でログイン（3つそろえば使える）
+ *   DISCORD_RELAY_URL / DISCORD_RELAY_SECRET   Discord への問い合わせを中継（relay/）経由にする（両方入れたときだけ）
  *   DEV_LOGIN=1      開発用の仮ログインを使えるようにする（公開する環境では付けない）
  *   COOKIE_SECURE=1  https で配信するとき
  *   ALLOWED_ORIGINS  WebSocket をつないでよい、別の場所の画面（カンマ区切り）
@@ -133,7 +134,7 @@ setInterval(cleanup, 60 * 60 * 1000).unref();
 
 server.listen(port, () => {
   console.log(`サーバー起動：http://localhost:${port}（出資受付 ${thinkSec}秒、結果表示まで ${revealSec}秒）`);
-  const logins = [discord ? "Discord" : null, devLogin ? "開発用の仮ログイン" : null, botSecret ? "Bot" : null]
+  const logins = [discord ? (discord.viaRelay ? "Discord（中継）" : "Discord") : null, devLogin ? "開発用の仮ログイン" : null, botSecret ? "Bot" : null]
     .filter(Boolean)
     .join("・");
   console.log(`保存先：${label}／ログイン：${logins || "なし（設定を確かめてください）"}`);

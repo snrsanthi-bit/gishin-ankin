@@ -5,19 +5,26 @@
  *   2. /auth/discord/callback?code=…&state=…  → state を確かめ、code をトークンに換え、本人の id と名前をもらう
  *
  * 設定：DISCORD_CLIENT_ID、DISCORD_CLIENT_SECRET、DISCORD_REDIRECT_URI（Discord の開発者ページで発行）
+ *
+ * 中継（任意）：DISCORD_RELAY_URL と DISCORD_RELAY_SECRET を両方入れると、手順2の Discord への問い合わせを
+ *   Cloudflare Workers の中継（relay/discord-relay.js）経由にする。サーバーの出口IP（Render は共有）が
+ *   Cloudflare にブロックされても、ログインできるようにするため。手順1の確認画面は本人のブラウザが開くので関係ない
  */
 
 export type DiscordConfig = {
   clientId: string;
   clientSecret: string;
   redirectUri: string;
+  /** Discord の API に直接つながず、中継を通すとき */
+  relay?: { url: string; secret: string };
 };
 
 export type DiscordUser = { id: string; displayName: string };
 
 const AUTHORIZE_URL = "https://discord.com/oauth2/authorize";
-const TOKEN_URL = "https://discord.com/api/oauth2/token";
-const ME_URL = "https://discord.com/api/users/@me";
+const API_BASE = "https://discord.com/api";
+/** 中継に合言葉を渡すヘッダー（中継はこれを Discord には渡さない） */
+export const RELAY_SECRET_HEADER = "x-relay-secret";
 
 /** 環境変数から読む。3つそろっていなければ null（Discord ログインは使えない） */
 export function discordConfigFromEnv(env: NodeJS.ProcessEnv): DiscordConfig | null {
@@ -25,7 +32,13 @@ export function discordConfigFromEnv(env: NodeJS.ProcessEnv): DiscordConfig | nu
   const clientSecret = env["DISCORD_CLIENT_SECRET"]?.trim();
   const redirectUri = env["DISCORD_REDIRECT_URI"]?.trim();
   if (!clientId || !clientSecret || !redirectUri) return null;
-  return { clientId, clientSecret, redirectUri };
+  const relayUrl = env["DISCORD_RELAY_URL"]?.trim();
+  const relaySecret = env["DISCORD_RELAY_SECRET"]?.trim();
+  if (!relayUrl && !relaySecret) return { clientId, clientSecret, redirectUri };
+  // 片方だけ、または http の中継は設定の間違い。黙って直接つなぐと原因が分かりにくいので、起動時に止める
+  if (!relayUrl || !relaySecret) throw new Error("DISCORD_RELAY_URL と DISCORD_RELAY_SECRET は両方入れてください");
+  if (!relayUrl.startsWith("https://")) throw new Error("DISCORD_RELAY_URL は https:// で始めてください");
+  return { clientId, clientSecret, redirectUri, relay: { url: relayUrl.replace(/\/+$/, ""), secret: relaySecret } };
 }
 
 export class DiscordOAuth {
@@ -50,9 +63,21 @@ export class DiscordOAuth {
     return `${AUTHORIZE_URL}?${params.toString()}`;
   }
 
+  /** 中継を通しているか（起動時のログ用） */
+  get viaRelay(): boolean {
+    return this.config.relay !== undefined;
+  }
+
+  /** Discord の API（または中継）へ送る。中継なら合言葉を付ける */
+  private api(path: string, init: { method?: string; headers: Record<string, string>; body?: string }): Promise<Response> {
+    const relay = this.config.relay;
+    const headers = relay ? { ...init.headers, [RELAY_SECRET_HEADER]: relay.secret } : init.headers;
+    return this.fetch(`${relay ? relay.url : API_BASE}${path}`, { ...init, headers });
+  }
+
   /** code を本人の情報に換える。失敗したら例外 */
   async userFromCode(code: string): Promise<DiscordUser> {
-    const tokenRes = await this.fetch(TOKEN_URL, {
+    const tokenRes = await this.api("/oauth2/token", {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
@@ -68,7 +93,7 @@ export class DiscordOAuth {
     const token = (await tokenRes.json()) as { access_token?: unknown };
     if (typeof token.access_token !== "string") throw new Error("Discord のトークンの形が正しくありません");
 
-    const meRes = await this.fetch(ME_URL, { headers: { authorization: `Bearer ${token.access_token}` } });
+    const meRes = await this.api("/users/@me", { headers: { authorization: `Bearer ${token.access_token}` } });
     if (!meRes.ok) throw new Error(`Discord の本人の情報をもらえません（${await describeFailure(meRes)}）`);
     const me = (await meRes.json()) as { id?: unknown; username?: unknown; global_name?: unknown };
     if (typeof me.id !== "string" || !/^\d{1,30}$/.test(me.id)) throw new Error("Discord の本人の情報の形が正しくありません");
