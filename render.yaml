@@ -24,5 +24,9 @@ services:
         sync: false
       - key: DISCORD_REDIRECT_URI # https://（サービス名）.onrender.com/auth/discord/callback
         sync: false
+      - key: DISCORD_RELAY_URL # 中継（relay/README.md）。https://（名前）.（アカウント名）.workers.dev
+        sync: false
+      - key: DISCORD_RELAY_SECRET # 中継の合言葉（Workers の RELAY_SECRET と同じ値）
+        sync: false
       - key: BOT_LOGIN_SECRET # Bot のログインの合言葉（openssl rand -base64 32）
         sync: false

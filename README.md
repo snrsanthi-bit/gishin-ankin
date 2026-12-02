@@ -81,6 +81,7 @@ Render（サーバーと画面）＋ Neon（PostgreSQL）の無料枠で動か�
 - `browser` ブランチに push すると、Render が自動でビルド・デプロイする
 - ビルドした画面（apps/web/dist）はサーバーが配る。DB の表は起動時に作る
 - 秘密の値（DATABASE_URL・DISCORD_*・BOT_LOGIN_SECRET）は Render の画面で入れる
+- Discord への問い合わせは Cloudflare Workers の中継を通す（Render の共有IPがブロックされることがあるため。`relay/README.md`）
 - 開発用の仮ログインは使えない。1人でデバッグするときは、手元の `apps/server/.env` にサーバーと同じ `BOT_LOGIN_SECRET` を書いて、Bot を本番につなぐ
 
 ```sh
