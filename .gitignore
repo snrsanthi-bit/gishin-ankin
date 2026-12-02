@@ -5,3 +5,7 @@ coverage/
 .env.local
 *.log
 .DS_Store
+
+# 部屋の絵（使用条件を確かめるまでコミットしない。apps/web/public/room/README.md）
+apps/web/public/room/*
+!apps/web/public/room/README.md

@@ -1,60 +1,58 @@
 /**
  * サーバーとの接続と、受け取った画面情報を持つフック。
- * - 「試合を探す」で接続して入室する
- * - もらった playerId をブラウザに保存し、切れたら自動でつなぎ直して同じ席に戻る
+ * - 「試合を探す」で接続して入室する。誰かはログイン状態（クッキー）でサーバーが決める
+ * - 切れたら自動でつなぎ直す。続いている試合があれば同じ席に戻る
+ * - つながらなかったら（ログインが切れた、サーバーが止まっているなど）onConnectFailed を呼ぶ。
+ *   最初の接続なら止まり、試合の途中でのつなぎ直しなら試し続ける（ログインが切れていたら、呼んだ側が stop する）
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatMessage, ClientMessage, RoomView, ServerMessage } from "@gishin-ankin/server/protocol";
+import type { ChatMessage, ClientMessage, RoomView, ServerMessage, SettlementView } from "@gishin-ankin/server/protocol";
 
-const ID_KEY = "gishin-ankin:playerId";
-
-function loadId(): string | undefined {
-  try {
-    return localStorage.getItem(ID_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-function saveId(id: string): void {
-  try {
-    localStorage.setItem(ID_KEY, id);
-  } catch {
-    // 保存できなくても遊べる（つなぎ直しで同じ席に戻れないだけ）
-  }
+// ログインを入れる前は、ブラウザに playerId を保存していた。もう使わないので消しておく
+try {
+  localStorage.removeItem("gishin-ankin:playerId");
+} catch {
+  // 消せなくても困らない
 }
 
 export type MoneyCheck = { game: number; seat: number; money: number };
 export type Status = "idle" | "connecting" | "open" | "reconnecting";
 
-export function useGame() {
+export function useGame(onConnectFailed?: () => void) {
   const [status, setStatus] = useState<Status>("idle");
   const [view, setView] = useState<RoomView | null>(null);
   const [checks, setChecks] = useState<MoneyCheck[]>([]);
   const [chat, setChat] = useState<ChatMessage[]>([]);
+  /** 試合後の処理の結果（利息・返済・次の参加費）。試合が終わって少しあとに届く */
+  const [settlement, setSettlement] = useState<SettlementView | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** サーバー時刻 − 手元の時刻（残り時間の計算用） */
   const [offset, setOffset] = useState(0);
 
   const ws = useRef<WebSocket | null>(null);
   const wanted = useRef(false); // 利用者が「試合を探す」を押していて、つながっていてほしい状態か
+  const everOpened = useRef(false); // 「試合を探す」を押してから、一度でもつながったか
   const viewRef = useRef<RoomView | null>(null);
+  const failedRef = useRef(onConnectFailed);
+  failedRef.current = onConnectFailed;
 
   const connect = useCallback(() => {
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
     const sock = new WebSocket(url);
     ws.current = sock;
+    let opened = false;
 
     sock.onopen = () => {
+      opened = true;
+      everOpened.current = true;
       setStatus("open");
-      const playerId = loadId();
-      const msg: ClientMessage = playerId ? { type: "join", playerId } : { type: "join" };
+      const msg: ClientMessage = { type: "join" };
       sock.send(JSON.stringify(msg));
     };
     sock.onmessage = (e: MessageEvent<string>) => {
       const msg = JSON.parse(e.data) as ServerMessage;
       switch (msg.type) {
         case "welcome":
-          saveId(msg.playerId);
           break;
         case "view": {
           setOffset(msg.now - Date.now());
@@ -66,6 +64,7 @@ export function useGame() {
           if (newMatch) {
             setChecks([]);
             setChat([]);
+            setSettlement(null);
           }
           viewRef.current = msg.view;
           setView(msg.view);
@@ -83,15 +82,45 @@ export function useGame() {
         case "chatHistory":
           setChat(msg.messages);
           break;
+        case "settlement":
+          setSettlement(msg.settlement);
+          break;
+        case "left":
+          // 部屋から外された（試合を始められなかったなど）。タイトルへ戻る
+          wanted.current = false;
+          viewRef.current = null;
+          setView(null);
+          setChecks([]);
+          setChat([]);
+          setSettlement(null);
+          setStatus("idle");
+          sock.close();
+          break;
         case "error":
           setError(msg.message);
           setTimeout(() => setError((cur) => (cur === msg.message ? null : cur)), 4000);
+          if (!viewRef.current) {
+            // 入室を断られた（人生が終わっている、参加費を払えないなど）。ロビーに留まる
+            wanted.current = false;
+            ws.current = null;
+            setStatus("idle");
+            sock.close();
+          }
           break;
       }
     };
     sock.onclose = () => {
       if (ws.current !== sock) return;
       ws.current = null;
+      if (!opened) {
+        failedRef.current?.();
+        if (!everOpened.current) {
+          // 最初からつながらない。勝手に繰り返さない
+          wanted.current = false;
+          setStatus("idle");
+          return;
+        }
+      }
       if (wanted.current) {
         setStatus("reconnecting");
         setTimeout(() => {
@@ -105,9 +134,24 @@ export function useGame() {
 
   const start = useCallback(() => {
     wanted.current = true;
+    everOpened.current = false;
     setStatus("connecting");
     if (!ws.current) connect();
   }, [connect]);
+
+  /** 接続をやめて、最初の状態に戻す（ログアウトしたときなど） */
+  const stop = useCallback(() => {
+    wanted.current = false;
+    const sock = ws.current;
+    ws.current = null;
+    sock?.close();
+    viewRef.current = null;
+    setView(null);
+    setChecks([]);
+    setChat([]);
+    setSettlement(null);
+    setStatus("idle");
+  }, []);
 
   const send = useCallback((msg: ClientMessage) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg));
@@ -123,5 +167,5 @@ export function useGame() {
 
   const sendChat = useCallback((text: string) => send({ type: "chat", text }), [send]);
 
-  return { status, view, checks, chat, error, offset, start, send, sendChat };
+  return { status, view, checks, chat, settlement, error, offset, start, stop, send, sendChat };
 }

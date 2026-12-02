@@ -5,6 +5,9 @@
  *   pnpm bots --n=4                 4体（Botだけで1試合）
  *   pnpm bots --kinds=smart,grudger,allIn
  *   pnpm bots --url=ws://localhost:9000/ws --loop   試合が終わったら次の試合へ
+ *   pnpm bots --name=Bot2-                         アカウント名の頭（同時に2つ動かすときは変える）
+ *
+ * Botは開発用の仮ログイン（サーバーを DEV_LOGIN=1 で起動。pnpm dev ならそうなっている）でログインしてからつなぐ
  */
 import WebSocket from "ws";
 import { BOT_KINDS, createBot, createRng, type BotKind, type BotView } from "@gishin-ankin/rules";
@@ -19,17 +22,41 @@ const args = new Map(
 const url = args.get("url") ?? "ws://localhost:8787/ws";
 const count = Number(args.get("n") ?? 3);
 const loop = args.has("loop");
+const prefix = args.get("name") ?? "Bot";
+const httpBase = url.replace(/^ws/, "http").replace(/\/ws$/, "");
 const rng = createRng(Number(args.get("seed") ?? Date.now()));
 const kinds = (args.get("kinds") ?? "").split(",").filter(Boolean) as BotKind[];
 
 for (let i = 0; i < count; i++) {
   const kind = kinds[i] ?? BOT_KINDS[Math.floor(rng() * BOT_KINDS.length)] ?? "allIn";
-  connectBot(`Bot${i + 1}`, kind);
+  connectBot(`${prefix}${i + 1}`, kind).catch((e: unknown) =>
+    console.error(`${prefix}${i + 1}：${e instanceof Error ? e.message : String(e)}`),
+  );
 }
 
-function connectBot(name: string, kind: BotKind) {
+/** 仮ログインして、クッキー（sid=…）をもらう */
+async function login(name: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`${httpBase}/auth/dev`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+  } catch {
+    throw new Error(`サーバーにつながりません（${httpBase}）`);
+  }
+  if (res.status === 404) throw new Error("仮ログインが使えません。サーバーを DEV_LOGIN=1 で起動してください");
+  if (!res.ok) throw new Error(`ログインできません（${res.status}）`);
+  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
+  if (!cookie) throw new Error("ログインのクッキーがもらえません");
+  return cookie;
+}
+
+async function connectBot(name: string, kind: BotKind) {
   const bot = createBot(kind, rng);
-  const ws = new WebSocket(url);
+  const cookie = await login(name);
+  const ws = new WebSocket(url, { headers: { cookie } });
   const send = (m: ClientMessage) => ws.send(JSON.stringify(m));
   let decidedGame = -1;
 
@@ -37,7 +64,27 @@ function connectBot(name: string, kind: BotKind) {
   ws.on("error", (e) => console.error(`${name}：接続できません（${e.message}）`));
   ws.on("message", (data) => {
     const msg = JSON.parse(String(data)) as ServerMessage;
-    if (msg.type === "error") console.log(`${name}：${msg.message}`);
+    if (msg.type === "error") {
+      console.log(`${name}：${msg.message}`);
+      // 人生が終わっていたら、新しい人生を始めてから探し直す
+      if (/人生が終わっています/.test(msg.message)) {
+        fetch(`${httpBase}/api/lives`, {
+          method: "POST",
+          headers: { "content-type": "application/json", cookie },
+          body: "{}",
+        })
+          .then(() => send({ type: "join" }))
+          .catch((e: unknown) => console.error(`${name}：新しい人生を始められません（${String(e)}）`));
+      }
+      return;
+    }
+    if (msg.type === "settlement") {
+      const s = msg.settlement;
+      console.log(
+        `${name}：人生所持金 ${s.cash}万・借金 ${s.debt}万・次の参加費 ${s.nextFee}万${s.lifeEnded ? "（人生終了）" : ""}`,
+      );
+      return;
+    }
     if (msg.type !== "view") return;
     const v = msg.view;
     if (v.phase === "waiting") return;

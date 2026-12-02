@@ -1,0 +1,216 @@
+/**
+ * HTTP の入口（設計：claude/設計_epic-life.md 6章）
+ *   GET  /health             動いているか
+ *   GET  /api/auth-options   使えるログインの方法
+ *   GET  /auth/discord       Discord でログイン（Discord の確認画面へ送る）
+ *   GET  /auth/discord/callback  Discord から戻ってくるところ。ログインして / へ
+ *   POST /auth/dev           開発用の仮ログイン（DEV_LOGIN=1 のときだけ）
+ *   POST /auth/logout        ログアウト
+ *   GET  /api/me             自分のアカウント、試合の途中か、今の人生のお金（初めてなら最初の人生を作る）
+ *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
+ *
+ * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
+ */
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { AuthService, cleanDevName } from "./auth/auth.ts";
+import {
+  OAUTH_STATE_COOKIE,
+  SESSION_COOKIE,
+  clearSessionCookie,
+  parseCookies,
+  serializeOAuthStateCookie,
+  serializeSessionCookie,
+} from "./auth/cookie.ts";
+import type { DiscordOAuth } from "./auth/discord.ts";
+import type { LifeService } from "./life/service.ts";
+import type { Account } from "./store/types.ts";
+
+export type HttpOptions = {
+  auth: AuthService;
+  /** 開発用の仮ログインを使えるようにするか（公開する環境では false） */
+  devLogin: boolean;
+  /** Discord でログイン。設定がなければ null */
+  discord?: DiscordOAuth | null;
+  newState?: () => string;
+  /** https で配信するときは true（クッキーに Secure を付ける） */
+  secureCookie: boolean;
+  /** 試合の途中か（リロードしたあと、画面が自動で試合に戻るために使う） */
+  isPlaying?: (accountId: string) => boolean;
+  /** 人生のお金。なければ /api/me に人生を含めない */
+  lives?: LifeService;
+  now?: () => Date;
+};
+
+const MAX_BODY_BYTES = 1024;
+
+export type HttpHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
+export function createHttpHandler(options: HttpOptions): HttpHandler {
+  const now = options.now ?? (() => new Date());
+  const newState = options.newState ?? (() => randomBytes(24).toString("base64url"));
+  const { auth } = options;
+  const discord = options.discord ?? null;
+
+  return async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const path = url.pathname;
+    const method = req.method ?? "GET";
+    try {
+      if (method === "GET" && path === "/health") return text(res, 200, "ok");
+
+      if (method === "GET" && path === "/api/auth-options") {
+        return json(res, 200, { dev: options.devLogin, discord: discord !== null });
+      }
+
+      if (method === "GET" && path === "/api/me") {
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        const life = options.lives ? options.lives.view(await options.lives.currentLife(account.id, now())) : null;
+        return json(res, 200, {
+          account: publicAccount(account),
+          playing: options.isPlaying?.(account.id) ?? false,
+          life,
+        });
+      }
+
+      if (method === "POST" && path === "/api/lives") {
+        const body = await readJson(req);
+        if (!body.ok) return json(res, body.status, { error: body.error });
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        if (!options.lives) return json(res, 404, { error: "見つかりません" });
+        const life = await options.lives.startNewLife(account.id, now());
+        return json(res, 200, { life: options.lives.view(life) });
+      }
+
+      if (method === "GET" && path === "/auth/discord") {
+        if (!discord) return json(res, 404, { error: "見つかりません" });
+        const state = newState();
+        res.setHeader("set-cookie", serializeOAuthStateCookie(state, options.secureCookie));
+        return redirect(res, discord.authorizeUrl(state));
+      }
+
+      if (method === "GET" && path === "/auth/discord/callback") {
+        if (!discord) return json(res, 404, { error: "見つかりません" });
+        const expected = parseCookies(req.headers.cookie).get(OAUTH_STATE_COOKIE);
+        const state = url.searchParams.get("state");
+        const code = url.searchParams.get("code");
+        const cookies = [serializeOAuthStateCookie("", options.secureCookie)]; // 印は1回で使い捨て
+        // 断られた（error=access_denied など）・印が合わない・code がない → ログインせずに戻す
+        if (url.searchParams.has("error")) return redirect(res, "/?login=cancelled", cookies);
+        if (!expected || !state || !sameText(expected, state) || !code) return redirect(res, "/?login=failed", cookies);
+        let user;
+        try {
+          user = await discord.userFromCode(code);
+        } catch (error) {
+          console.error(error);
+          return redirect(res, "/?login=failed", cookies);
+        }
+        const login = await auth.loginExternal(user.id, user.displayName, now());
+        cookies.push(
+          serializeSessionCookie(login.token, { maxAgeSec: auth.sessionTtlMs / 1000, secure: options.secureCookie }),
+        );
+        return redirect(res, "/", cookies);
+      }
+
+      if (method === "POST" && path === "/auth/dev") {
+        if (!options.devLogin) return json(res, 404, { error: "見つかりません" });
+        const body = await readJson(req);
+        if (!body.ok) return json(res, body.status, { error: body.error });
+        const name = cleanDevName((body.value as { name?: unknown } | null)?.name);
+        if (!name) return json(res, 400, { error: "名前は1〜20文字で入れてください" });
+        const login = await auth.loginDev(name, now());
+        res.setHeader(
+          "set-cookie",
+          serializeSessionCookie(login.token, { maxAgeSec: auth.sessionTtlMs / 1000, secure: options.secureCookie }),
+        );
+        return json(res, 200, { account: publicAccount(login.account) });
+      }
+
+      if (method === "POST" && path === "/auth/logout") {
+        const body = await readJson(req);
+        if (!body.ok) return json(res, body.status, { error: body.error });
+        await auth.logout(sessionToken(req));
+        res.setHeader("set-cookie", clearSessionCookie(options.secureCookie));
+        return json(res, 200, { ok: true });
+      }
+
+      return json(res, 404, { error: "見つかりません" });
+    } catch (error) {
+      console.error(error);
+      if (!res.headersSent) json(res, 500, { error: "サーバーで問題が起きました" });
+    }
+  };
+}
+
+/** リクエストのクッキーからセッションのトークンを取り出す */
+export function sessionToken(req: IncomingMessage): string | undefined {
+  return parseCookies(req.headers.cookie).get(SESSION_COOKIE);
+}
+
+/**
+ * WebSocket をつなぐときの確認：別のサイトのページからつながせない（Origin がこのサーバーと同じか、許可したものだけ）。
+ * Origin がない（ブラウザ以外。Bot など）ときは通す。本人確認はセッションで行う
+ */
+export function originAllowed(req: IncomingMessage, allowedOrigins: readonly string[] = []): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  if (allowedOrigins.includes(origin)) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+/** 画面に返してよいアカウントの情報（id や Discord の id は出さない） */
+function publicAccount(account: Account) {
+  return { displayName: account.displayName };
+}
+
+type BodyResult = { ok: true; value: unknown } | { ok: false; status: number; error: string };
+
+async function readJson(req: IncomingMessage): Promise<BodyResult> {
+  const type = req.headers["content-type"] ?? "";
+  if (!type.toLowerCase().startsWith("application/json")) {
+    return { ok: false, status: 415, error: "Content-Type は application/json にしてください" };
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = chunk as Buffer;
+    size += buf.length;
+    if (size > MAX_BODY_BYTES) return { ok: false, status: 413, error: "大きすぎます" };
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (raw.trim() === "") return { ok: true, value: null };
+  try {
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch {
+    return { ok: false, status: 400, error: "JSON の形が正しくありません" };
+  }
+}
+
+function sameText(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function redirect(res: ServerResponse, location: string, cookies: string[] = []): void {
+  if (cookies.length > 0) res.setHeader("set-cookie", cookies);
+  res.writeHead(302, { location, "cache-control": "no-store" });
+  res.end();
+}
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+function text(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+  res.end(body);
+}

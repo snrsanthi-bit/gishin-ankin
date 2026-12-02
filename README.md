@@ -8,8 +8,10 @@
 packages/
   rules/   ルールエンジン（1ゲームの計算、試合終了から次の入場までの処理）、Bot、1試合の進行、ターミナル版。画面・サーバーに依存しない
 apps/
-  server/  サーバー。試合の部屋（room.ts）、接続の受付（hub.ts）、WebSocket（main.ts）
-  web/     React の画面（Vite）。開発中は /ws をサーバーへ中継する
+  server/  サーバー。試合の部屋（room.ts）、接続の受付（hub.ts）、HTTP（http.ts）、ログイン（auth/）、
+           WebSocket（main.ts）、DBの読み書き（store/）
+           migrations/ に表の作成・変更のSQL
+  web/     React の画面（Vite）。開発中は /ws・/auth・/api をサーバーへ中継する
 ```
 
 - 言語：TypeScript。Node.js 22 の型の取り除き機能で、ビルドせずにそのまま実行する
@@ -22,8 +24,9 @@ apps/
 pnpm install
 pnpm test        # 全パッケージのテスト
 pnpm typecheck   # 型チェック
-pnpm db:up       # 開発用DBを起動（Docker）
+pnpm db:up       # 開発用DBを起動（Docker、localhost:54329）
 pnpm db:down     # 停止
+pnpm db:migrate  # 表を作る・変更する（migrations/ の新しいSQLだけ流す）
 pnpm play        # ターミナルで練習試合（あなた1人＋Bot3体）
 pnpm dev         # サーバーと画面を一緒に起動 → http://localhost:5173
 pnpm dev:server  # サーバーだけ起動（ws://localhost:8787/ws）
@@ -31,11 +34,27 @@ pnpm dev:web     # 画面だけ起動
 pnpm bots        # 起動中のサーバーにBotを3体つなぐ（--n=4 でBotだけの試合）
 ```
 
+初めての準備：`cp apps/server/.env.example apps/server/.env`（サーバーが開発用DBを使う。なければメモリに持ち、止めると消える）。
+`pnpm dev` では開発用の仮ログイン（名前を入れるだけ）が使える。公開する環境（`pnpm start`）では使えない。
+Discordでログインするには、`apps/server/.env` に `DISCORD_CLIENT_ID`・`DISCORD_CLIENT_SECRET`・`DISCORD_REDIRECT_URI` を書く（.env.example を参照）。
+
 動作確認のときは `THINK_SEC=20 pnpm dev` のように、出資受付の時間を短くできる。締め切りから結果表示までの間は `REVEAL_SEC`（初期値2.5秒）。
-ひとりで試すときは、ブラウザで「試合を探す」を押してから、別のターミナルで `pnpm bots` を実行する（ブラウザ1つ＋Bot3体で試合が始まる）。
+ひとりで試すときは、ブラウザで「試合を探す」を押してから、別のターミナルで `pnpm bots` を実行する（ブラウザ1つ＋Bot3体で試合が始まる）。Botも仮ログインでログインしてからつなぐ。
 
 `pnpm play --seed=42` で同じ試合をもう一度、`pnpm play --bots=smart,grudger,allIn` でBotを指定できる。
 Botの種類：`allIn`（毎回全額）、`freeRider`（毎回0円）、`random`（ばらばら）、`grudger`（裏切られたら1回仕返し）、`smart`（協力しつつDraw直前に裏切ることがある）
+
+## DB（apps/server/src/store）
+
+- 読み書きは「ストア」にまとめる。お金の計算はしない（ルールエンジンの仕事）
+- メモリ版（テスト用）と PostgreSQL 版があり、同じ契約テスト（contract.ts）を流す
+- PostgreSQL 版のテストは `DATABASE_URL` があるときだけ流れる。手元では次のとおり（CIでも流す）
+
+```sh
+pnpm db:up
+pnpm db:migrate
+pnpm test:db     # DATABASE_URL を開発用DBに向けて pnpm test
+```
 
 ## お金の扱い（packages/rules）
 

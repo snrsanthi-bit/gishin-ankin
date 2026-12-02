@@ -7,17 +7,89 @@
  * 動き・音・カットインはまだ入れていない（次の作業）
  */
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessage, ClientMessage, RoomView, SeatView } from "@gishin-ankin/server/protocol";
+import type { ChatMessage, ClientMessage, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
 import { useGame, type MoneyCheck, type Status } from "./useGame.ts";
+import { useAuth, type AuthOptions } from "./useAuth.ts";
+import { LifeEnded, Lobby, SettlementPanel } from "./Lobby.tsx";
 import { clockwise, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan } from "./format.ts";
 
 type MatchView = Extract<RoomView, { phase: "playing" | "finished" }>;
 type Send = (m: ClientMessage) => void;
 
 export function App() {
-  const g = useGame();
-  if (!g.view) return <Title status={g.status} onStart={g.start} />;
-  if (g.view.phase === "waiting") return <Waiting joined={g.view.joined} players={g.view.players} status={g.status} />;
+  const auth = useAuth();
+  const g = useGame(() => void auth.refresh());
+  const signedIn = auth.state.kind === "in";
+  const { stop, start, settlement } = g;
+  const { refresh } = auth;
+  // ログインが切れたら、接続もやめる
+  useEffect(() => {
+    if (!signedIn) stop();
+  }, [signedIn, stop]);
+
+  // 試合の途中でリロードしたら、自動で試合に戻る（1回だけ。戻れなければタイトルのまま）
+  const resumed = useRef(false);
+  const playing = auth.state.kind === "in" && auth.state.playing;
+  useEffect(() => {
+    if (playing && !resumed.current) {
+      resumed.current = true;
+      start();
+    }
+  }, [playing, start]);
+
+  // 試合後の処理の結果が届いたら、ロビーのお金も新しくしておく
+  useEffect(() => {
+    if (settlement) void refresh();
+  }, [settlement, refresh]);
+
+  /** 試合や待機をやめてロビーへ戻る */
+  const toLobby = () => {
+    stop();
+    void refresh();
+  };
+
+  switch (auth.state.kind) {
+    case "loading":
+      return <main className="screen center" />;
+    case "offline":
+      return <Offline onRetry={() => void auth.refresh()} />;
+    case "out":
+      return <Login options={auth.state.options} error={auth.error} onDevLogin={(name) => void auth.loginDev(name)} />;
+  }
+  const me = auth.state.me;
+  if (!g.view && auth.state.playing && g.status !== "idle") {
+    return (
+      <main className="screen center">
+        <p className="lead">試合に戻っています…</p>
+      </main>
+    );
+  }
+  const life = auth.state.life;
+  // 試合を探している間（待機中）も、ロビー（部屋）のまま。下の欄が待機の帯になる
+  if (!g.view || g.view.phase === "waiting") {
+    if (life?.status === "ended") {
+      return (
+        <LifeEnded
+          life={life}
+          error={auth.error}
+          onNewLife={() => void auth.startNewLife()}
+          onLogout={() => void auth.logout()}
+        />
+      );
+    }
+    return (
+      <Lobby
+        me={me}
+        life={life}
+        status={g.status}
+        search={g.view ? { joined: g.view.joined, players: g.view.players } : null}
+        error={g.error}
+        onStart={g.start}
+        onCancel={toLobby}
+        onLogout={() => void auth.logout()}
+      />
+    );
+  }
   return (
     <Table
       view={g.view}
@@ -28,33 +100,56 @@ export function App() {
       status={g.status}
       send={g.send}
       sendChat={g.sendChat}
+      settlement={settlement}
+      onLobby={toLobby}
     />
   );
 }
 
-function Title({ status, onStart }: { status: Status; onStart: () => void }) {
+function Login(props: { options: AuthOptions; error: string | null; onDevLogin: (name: string) => void }) {
+  const [name, setName] = useState("");
+  const { options } = props;
   return (
     <main className="screen center">
       <h1 className="logo">疑心暗金</h1>
       <p className="lead">4人で出資額を決め合う心理戦</p>
-      <button className="primary big" onClick={onStart} disabled={status !== "idle"}>
-        試合を探す
-      </button>
+      {options.discord && (
+        <a className="button primary big" href="/auth/discord">
+          Discordでログイン
+        </a>
+      )}
+      {options.dev && (
+        <form
+          className="login-dev"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim()) props.onDevLogin(name);
+          }}
+        >
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="名前"
+            maxLength={20}
+            autoFocus={!options.discord}
+          />
+          <button className={options.discord ? undefined : "primary"} type="submit" disabled={!name.trim()}>
+            ログイン（開発用）
+          </button>
+        </form>
+      )}
+      {!options.dev && !options.discord && <p className="hint">ログインの準備中です</p>}
+      {props.error && <p className="hint error-text">{props.error}</p>}
     </main>
   );
 }
 
-function Waiting({ joined, players, status }: { joined: number; players: number; status: Status }) {
+function Offline({ onRetry }: { onRetry: () => void }) {
   return (
     <main className="screen center">
       <h1 className="logo">疑心暗金</h1>
-      <div className="waiting-seats" title={`${joined}/${players}人`}>
-        {Array.from({ length: players }, (_, i) => (
-          <span key={i} className={i < joined ? "chair taken" : "chair"} />
-        ))}
-      </div>
-      <p className="lead">対戦相手を待っています</p>
-      {status === "reconnecting" && <p className="hint">再接続中…</p>}
+      <p className="lead">サーバーにつながりません</p>
+      <button onClick={onRetry}>もう一度</button>
     </main>
   );
 }
@@ -78,6 +173,8 @@ function Table(props: {
   status: Status;
   send: Send;
   sendChat: (text: string) => void;
+  settlement: SettlementView | null;
+  onLobby: () => void;
 }) {
   const { view, send } = props;
   const now = useServerNow(props.offset);
@@ -107,7 +204,7 @@ function Table(props: {
       </section>
 
       <section className="area-me">
-        <MyArea view={view} send={send} />
+        <MyArea view={view} send={send} settlement={props.settlement} onLobby={props.onLobby} />
         {props.error && <p className="toast">{props.error}</p>}
       </section>
     </main>
@@ -316,7 +413,8 @@ function Chat({ messages, mySeat, onSend }: { messages: ChatMessage[]; mySeat: n
   );
 }
 
-function MyArea({ view, send }: { view: MatchView; send: Send }) {
+function MyArea(props: { view: MatchView; send: Send; settlement: SettlementView | null; onLobby: () => void }) {
+  const { view, send } = props;
   const l = view.last;
   return (
     <div className={`me-row s${view.you.seat}`}>
@@ -342,7 +440,7 @@ function MyArea({ view, send }: { view: MatchView; send: Send }) {
       </div>
       {view.phase === "playing" && !view.you.forfeited && <ContributionForm key={view.game} view={view} send={send} />}
       {view.phase === "playing" && view.you.forfeited && <div className="note">棄権しました</div>}
-      {view.finished && <Finished view={view} send={send} />}
+      {view.finished && <Finished view={view} send={send} settlement={props.settlement} onLobby={props.onLobby} />}
     </div>
   );
 }
@@ -413,10 +511,12 @@ function ContributionForm({ view, send }: { view: MatchView; send: Send }) {
   );
 }
 
-function Finished({ view, send }: { view: MatchView; send: Send }) {
+function Finished(props: { view: MatchView; send: Send; settlement: SettlementView | null; onLobby: () => void }) {
+  const { view, send, settlement } = props;
   const [showRecord, setShowRecord] = useState(false);
   const f = view.finished;
   if (!f) return null;
+  const ended = settlement?.lifeEnded === true;
   return (
     <div className="finished">
       <div className="result">
@@ -425,11 +525,21 @@ function Finished({ view, send }: { view: MatchView; send: Send }) {
         <span>{f.rank}位</span>
         <span title={`次の参加費 ${f.nextFee}万`}>実質 {signedMan(f.money - f.nextFee)}</span>
       </div>
+      <SettlementPanel settlement={settlement} />
       <div className="quick">
         <button onClick={() => setShowRecord((s) => !s)}>{showRecord ? "牌譜を閉じる" : "牌譜を見る"}</button>
-        <button className="primary" onClick={() => send({ type: "next" })}>
-          次の試合へ
-        </button>
+        {ended ? (
+          <button className="primary" onClick={props.onLobby}>
+            人生の結果へ
+          </button>
+        ) : (
+          <>
+            <button onClick={props.onLobby}>ロビーへ</button>
+            <button className="primary" onClick={() => send({ type: "next" })} disabled={!settlement}>
+              次の試合へ
+            </button>
+          </>
+        )}
       </div>
       {showRecord && (
         <div className="overlay" onClick={() => setShowRecord(false)}>

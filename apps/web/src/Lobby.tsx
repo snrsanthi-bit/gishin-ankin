@@ -1,0 +1,465 @@
+/**
+ * ロビー（試合と試合の間）：プレイヤーの部屋、参加と待機の帯、人生終了。試合結果のお金の欄もここに置く
+ */
+import { useEffect, useRef, useState } from "react";
+import type { LifeView, SettlementView } from "@gishin-ankin/server/protocol";
+import { borrowFor, elapsed, feeBreakdown, man, signedMan, skyStage, type SkyStage } from "./format.ts";
+import type { Me } from "./useAuth.ts";
+import type { Status } from "./useGame.ts";
+import { PHOTO_ROOM, PLACEHOLDER_ROOM, ownedItems, type ItemId, type SpotDef, type SpotId } from "./roomArt.ts";
+
+/** マッチングの待機の様子（試合を探している間） */
+export type Search = { joined: number; players: number } | null;
+
+/**
+ * ロビー＝プレイヤーの部屋（UI規則：ロビー）。
+ * - 部屋は画面いっぱいに切り抜く。家具の当たり判定とテロップは絵と同じ座標で持つ
+ * - 常に出すのは、上のお金の表示と、下の参加の欄だけ。家具の名前は触れたときだけ出す
+ * - 試合を探している間も、部屋はそのまま触れる（下の欄が待機の帯になる）
+ */
+export function Lobby(props: {
+  me: Me;
+  life: LifeView | null;
+  status: Status;
+  search: Search;
+  error: string | null;
+  onStart: () => void;
+  onCancel: () => void;
+  onLogout: () => void;
+}) {
+  const { life } = props;
+  const searching = props.status !== "idle";
+  const sky = life ? skyStage(life.debt, life.borrowingCap) : 0;
+  return (
+    <main className="room-viewport">
+      <Room sky={sky} onDoor={searching ? undefined : props.onStart} />
+      <TopHud me={props.me} life={life} onLogout={props.onLogout} />
+      <JoinBar
+        life={life}
+        searching={searching}
+        search={props.search}
+        error={props.error}
+        onStart={props.onStart}
+        onCancel={props.onCancel}
+      />
+    </main>
+  );
+}
+
+/** 上：何日目・安全／危険・所持金・借金・借入の上限 */
+function TopHud({ me, life, onLogout }: { me: Me; life: LifeView | null; onLogout: () => void }) {
+  const debtRatio = life && life.borrowingCap > 0 ? Math.min(1, life.debt / life.borrowingCap) : 0;
+  return (
+    <header className="room-hud">
+      <div className="hud-pill">
+        <span className="hud-logo">疑心暗金</span>
+        {life && <span className="hud-day">{life.matchesPlayed + 1}日目</span>}
+        {life && (
+          <span className={life.danger ? "hud-state danger" : "hud-state safe"}>{life.danger ? "危険" : "安全"}</span>
+        )}
+      </div>
+      <div className="hud-right">
+        {life && (
+          <div className="hud-pill hud-money" aria-label="所持金と借金">
+            <span>
+              所持金 <strong>{life.cash}万</strong>
+            </span>
+            <span>
+              借金 <strong className={life.debt > 0 ? "debt" : ""}>{life.debt}万</strong>
+            </span>
+            <span
+              className="hud-gauge"
+              title={`借入 ${life.debt}万 ／ 上限 ${life.borrowingCap}万`}
+              aria-hidden="true"
+            >
+              <span style={{ width: `${debtRatio * 100}%` }} />
+            </span>
+            <span className="hud-limit">上限 {life.borrowingCap}万</span>
+            {life.interestAccYen > 0 && (
+              <span className="hud-limit" title="1万円に達すると借金に加わります">
+                利息の端数 {man(life.interestAccYen)}円
+              </span>
+            )}
+          </div>
+        )}
+        <div className="hud-pill hud-account">
+          <span>{me.displayName}</span>
+          <button className="small" onClick={onLogout}>
+            ログアウト
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+/** 下：次の参加費と「参加する」。押したあとは待機の帯になる。借りるときだけ確認する */
+function JoinBar(props: {
+  life: LifeView | null;
+  searching: boolean;
+  search: Search;
+  error: string | null;
+  onStart: () => void;
+  onCancel: () => void;
+}) {
+  const { life, searching } = props;
+  const [confirming, setConfirming] = useState(false);
+  const since = useRef<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  if (searching && since.current === null) since.current = Date.now();
+  if (!searching && since.current !== null) since.current = null;
+  useEffect(() => {
+    if (!searching) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [searching]);
+
+  if (!life) return null;
+  const borrow = borrowFor(life.nextFee, life.cash);
+  const fee = feeBreakdown(life.nextFee);
+
+  return (
+    <footer className="room-bar">
+      {props.error && <p className="room-error">{props.error}</p>}
+      <div className="bar-panel">
+        {searching ? (
+          <>
+            <div className="bar-text">
+              <span className="bar-label">対戦相手を探しています</span>
+              <span className="bar-search">
+                <span className="chairs" aria-label={`${props.search?.joined ?? 1}/${props.search?.players ?? 4}人`}>
+                  {Array.from({ length: props.search?.players ?? 4 }, (_, i) => (
+                    <span key={i} className={i < (props.search?.joined ?? 1) ? "chair taken" : "chair"} />
+                  ))}
+                </span>
+                <span className="bar-elapsed">{elapsed(now - (since.current ?? now))}</span>
+              </span>
+            </div>
+            <button onClick={props.onCancel}>やめる</button>
+          </>
+        ) : confirming ? (
+          <>
+            <div className="bar-text">
+              <span className="bar-label">参加費 {life.nextFee}万のうち、{borrow}万を借りて入ります</span>
+              <span className="bar-sub">
+                借金 {life.debt}万 → {life.debt + borrow}万（試合ごとに利息がつきます）
+              </span>
+            </div>
+            <button onClick={() => setConfirming(false)}>やめる</button>
+            <button
+              className="primary"
+              onClick={() => {
+                setConfirming(false);
+                props.onStart();
+              }}
+            >
+              借りて入る
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="bar-text">
+              <span className="bar-label">次の参加費</span>
+              <span className="bar-fee" title={`元手 ${fee.stake}万${fee.surcharge > 0 ? ` ＋ 上乗せ分 ${fee.surcharge}万` : ""}`}>
+                {life.nextFee}万
+              </span>
+              {borrow > 0 && <span className="bar-sub borrow">うち{borrow}万を借ります</span>}
+            </div>
+            <button className="primary big" onClick={() => (borrow > 0 ? setConfirming(true) : props.onStart())}>
+              参加する
+            </button>
+            <button className="rank" disabled title="準備中">
+              ランクマッチ <span className="soon">準備中</span>
+            </button>
+          </>
+        )}
+      </div>
+      <p className="bar-note">参加費は、4人そろって試合が始まったときに払います</p>
+    </footer>
+  );
+}
+
+/** 上の表示（所持金など）の高さ。テロップがこれより下に出るようにする（画面の px） */
+const HUD_BOTTOM_PX = 64;
+/** テロップの高さ（画面の px） */
+const TELOP_PX = 40;
+
+/**
+ * 絵が画面にどう切り抜かれているか（中央基準で画面いっぱい）。
+ * scale：絵の1単位が画面の何 px か。top：画面の上端が、絵のどこ（絵の座標）にあたるか
+ */
+function useSliceFit(width: number, height: number): { scale: number; top: number } {
+  const measure = () => {
+    if (typeof window === "undefined") return { scale: 1, top: 0 };
+    const scale = Math.max(window.innerWidth / width, window.innerHeight / height);
+    return { scale, top: (height - window.innerHeight / scale) / 2 };
+  };
+  const [fit, setFit] = useState(measure);
+  useEffect(() => {
+    const onResize = () => setFit(measure());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [width, height]);
+  return fit;
+}
+
+/** 画像が読み込めるか（public/room/ に置いてあるか） */
+function useImageReady(src: string): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const img = new Image();
+    img.onload = () => setReady(true);
+    img.src = src;
+    return () => {
+      img.onload = null;
+    };
+  }, [src]);
+  return ready;
+}
+
+/**
+ * 部屋。絵・当たり判定・テロップを1つのSVGにまとめ、同じ座標で持つ。
+ * 画面いっぱいに切り抜く（中央基準）ので、画面の形が変わっても当たり判定とテロップは家具からずれない。
+ * 画像（public/room/）があれば重ねて出し、なければコードで描いた仮の絵にする
+ */
+function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined }) {
+  const [armed, setArmed] = useState<SpotId | null>(null);
+  const lastPointer = useRef<string>("mouse");
+  const photo = useImageReady(PHOTO_ROOM.base);
+  const owned = ownedItems(typeof location === "undefined" ? "" : location.search);
+  const art = photo ? PHOTO_ROOM : PLACEHOLDER_ROOM;
+  const night = sky >= 2;
+  // テロップは画面の大きさに関係なく同じ大きさにし、上の表示と重ならない高さに下げる
+  const fit = useSliceFit(art.width, art.height);
+  const telopH = TELOP_PX / fit.scale;
+  const telopW = 800 / fit.scale;
+  const minTelopBottom = fit.top + (HUD_BOTTOM_PX + TELOP_PX + 8) / fit.scale;
+
+  // 持ち物の当たり判定は、持っているときだけ。扉は、探している間は押せない
+  const spots = art.spots
+    .filter((s) => !s.item || owned.has(s.item))
+    .map((s) =>
+      s.id === "door" && !onDoor ? { ...s, label: "扉：試合を探しています", soon: true } : s,
+    );
+
+  /** タッチは1回目で名前を出し、2回目で開く。マウス・キーボードはすぐ開く */
+  const activate = (spot: SpotDef, viaKey = false) => {
+    if (!viaKey && lastPointer.current === "touch" && armed !== spot.id) {
+      setArmed(spot.id);
+      return;
+    }
+    setArmed(spot.soon ? spot.id : null);
+    if (!spot.soon && spot.id === "door") onDoor?.();
+  };
+
+  return (
+    <svg
+      className={`room sky-${sky}${night ? " night" : ""}${photo ? " photo" : ""}`}
+      viewBox={`0 0 ${art.width} ${art.height}`}
+      preserveAspectRatio="xMidYMid slice"
+      style={{ ["--telop-scale" as string]: String(fit.scale) }}
+      onClick={() => setArmed(null)}
+    >
+      {photo ? <PhotoArt sky={sky} owned={owned} /> : <RoomArt />}
+      {spots.map((s) => (
+        <g
+          key={s.id}
+          className={armed === s.id ? "spot armed" : "spot"}
+          role="button"
+          tabIndex={0}
+          aria-label={s.soon ? `${s.label}（準備中）` : s.label}
+          onPointerDown={(e) => {
+            lastPointer.current = e.pointerType;
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            activate(s);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              activate(s, true);
+            }
+          }}
+        >
+          <polygon className="furniture-hit" points={s.points} />
+          <foreignObject
+            className="telop"
+            x={s.telop[0] - telopW / 2}
+            y={Math.max(s.telop[1], minTelopBottom) - telopH}
+            width={telopW}
+            height={telopH}
+          >
+            <div className="telop-box">
+              <span className="telop-pill">
+                {s.label}
+                {s.soon && <span className="soon">準備中</span>}
+              </span>
+            </div>
+          </foreignObject>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** 画像の部屋：空 → 土台 → 持っている物、の順に重ねる。日暮れ・夜は部屋を少し暗くし、明かりを足す */
+function PhotoArt({ sky, owned }: { sky: SkyStage; owned: Set<ItemId> }) {
+  const { width, height } = PHOTO_ROOM;
+  return (
+    <g aria-hidden="true">
+      <defs>
+        <radialGradient id="photo-lamp" cx="0.55" cy="0.55" r="0.6">
+          <stop offset="0" stopColor="#ffcf8a" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#ffcf8a" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      {PHOTO_ROOM.skies.map((src, i) => (
+        <image key={i} className={i === sky ? "sky-img on" : "sky-img"} href={src} width={width} height={height} />
+      ))}
+      <image href={PHOTO_ROOM.base} width={width} height={height} />
+      {PHOTO_ROOM.items
+        .filter(([id]) => owned.has(id))
+        .map(([id, src]) => (
+          <image key={id} href={src} width={width} height={height} />
+        ))}
+      <rect className="room-shade" width={width} height={height} />
+      <rect className="room-lamp" width={width} height={height} fill="url(#photo-lamp)" />
+    </g>
+  );
+}
+
+/** 仮の絵（あとで重ね絵に差し替える）。座標は 1600×900 */
+function RoomArt() {
+  return (
+    <g className="room-art" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" className="sky-top" />
+          <stop offset="1" className="sky-bottom" />
+        </linearGradient>
+        <radialGradient id="lamp" cx="0.5" cy="0.35" r="0.6">
+          <stop offset="0" stopColor="#ffd89a" stopOpacity="0.16" />
+          <stop offset="1" stopColor="#ffd89a" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="sunlight" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#fff6dc" stopOpacity="0.16" />
+          <stop offset="1" stopColor="#fff6dc" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {/* 壁と床 */}
+      <rect className="wall" x="0" y="0" width="1600" height="690" />
+      <rect className="floor" x="0" y="690" width="1600" height="210" />
+      <rect className="baseboard" x="0" y="680" width="1600" height="12" />
+      {/* 窓と外の空 */}
+      <rect x="960" y="175" width="220" height="280" fill="url(#sky)" />
+      <circle className="sun" cx="1120" cy="245" r="28" />
+      <circle className="moon" cx="1020" cy="230" r="18" />
+      <rect className="frame" x="960" y="175" width="220" height="280" fill="none" strokeWidth="12" />
+      <line className="frame" x1="1070" y1="175" x2="1070" y2="455" strokeWidth="7" />
+      <line className="frame" x1="960" y1="315" x2="1180" y2="315" strokeWidth="7" />
+      <polygon className="sunlight" points="960,455 1180,455 1080,900 700,900" fill="url(#sunlight)" />
+      {/* 扉 */}
+      <rect className="door" x="230" y="240" width="210" height="450" rx="4" />
+      <rect className="door-panel" x="256" y="268" width="158" height="165" rx="3" />
+      <rect className="door-panel" x="256" y="462" width="158" height="200" rx="3" />
+      <circle className="knob" cx="414" cy="478" r="9" />
+      {/* 鏡（持ち物） */}
+      <rect className="mirror-frame" x="500" y="262" width="100" height="298" rx="46" />
+      <rect className="mirror-glass" x="512" y="274" width="76" height="274" rx="36" />
+      {/* 机とパソコン */}
+      <rect className="desk" x="640" y="560" width="300" height="20" rx="3" />
+      <rect className="desk" x="654" y="580" width="15" height="110" />
+      <rect className="desk" x="911" y="580" width="15" height="110" />
+      <rect className="pc" x="700" y="425" width="160" height="108" rx="6" />
+      <rect className="pc-screen" x="710" y="435" width="140" height="86" rx="3" />
+      <rect className="pc" x="768" y="533" width="24" height="18" />
+      <rect className="pc" x="740" y="550" width="80" height="10" rx="3" />
+      {/* 棚（家に付いている設備） */}
+      <rect className="shelf-back" x="1220" y="190" width="160" height="320" />
+      <rect className="shelf" x="1210" y="190" width="180" height="12" />
+      <rect className="shelf" x="1210" y="296" width="180" height="12" />
+      <rect className="shelf" x="1210" y="402" width="180" height="12" />
+      <rect className="shelf" x="1210" y="500" width="180" height="12" />
+      {/* 夜の部屋の明かり */}
+      <rect className="lamp-glow" x="0" y="0" width="1600" height="900" fill="url(#lamp)" />
+    </g>
+  );
+}
+
+/** 人生が終わった */
+export function LifeEnded(props: { life: LifeView; error: string | null; onNewLife: () => void; onLogout: () => void }) {
+  const { life } = props;
+  return (
+    <main className="screen center life-ended">
+      <h1 className="logo">人生終了</h1>
+      <p className="lead">次の参加費を払えなくなりました</p>
+      <dl className="life-detail">
+        <dt>生き延びた試合</dt>
+        <dd>{life.matchesPlayed}試合</dd>
+        <dt>最後の人生所持金</dt>
+        <dd>{life.cash}万</dd>
+        <dt>最後の借金</dt>
+        <dd>{life.debt}万</dd>
+        <dt>払えなかった参加費</dt>
+        <dd>{life.nextFee}万</dd>
+      </dl>
+      {props.error && <p className="hint error-text">{props.error}</p>}
+      <button className="primary big" onClick={props.onNewLife}>
+        新しい人生を始める
+      </button>
+      <button className="small" onClick={props.onLogout}>
+        ログアウト
+      </button>
+    </main>
+  );
+}
+
+/** 試合結果の画面に出す、試合後の処理の結果（利息・返済・次の参加費） */
+export function SettlementPanel({ settlement }: { settlement: SettlementView | null }) {
+  if (!settlement) return <p className="hint settlement">人生のお金を計算しています…</p>;
+  const s = settlement;
+  const borrow = borrowFor(s.nextFee, s.cash);
+  return (
+    <div className={s.lifeEnded ? "settlement ended" : "settlement"}>
+      <dl className="life-detail">
+        <dt>持ち帰り</dt>
+        <dd>{s.moneyOut}万</dd>
+        {s.interestAdded > 0 && (
+          <>
+            <dt>利息</dt>
+            <dd className="bad">{signedMan(s.interestAdded)}</dd>
+          </>
+        )}
+        {s.repaid > 0 && (
+          <>
+            <dt>返済</dt>
+            <dd>{s.repaid}万</dd>
+          </>
+        )}
+        <dt>人生所持金</dt>
+        <dd>
+          <strong>{s.cash}万</strong>
+        </dd>
+        {(s.debt > 0 || s.interestAdded > 0) && (
+          <>
+            <dt>借金</dt>
+            <dd>{s.debt}万</dd>
+          </>
+        )}
+        <dt>次の参加費</dt>
+        <dd>
+          {s.nextFee}万
+          {(s.surcharge > 0 || s.discount > 0) && (
+            <span className="muted">
+              {" "}
+              （上乗せ分 {s.surcharge}万{s.discount > 0 ? ` − 端数の割引 ${s.discount}万` : ""}）
+            </span>
+          )}
+          {borrow > 0 && !s.lifeEnded && <span className="muted">　{borrow}万を借りて入ることになります</span>}
+        </dd>
+      </dl>
+      {s.lifeEnded && <p className="life-ended-note">次の参加費を払えません。人生が終わりました</p>}
+    </div>
+  );
+}

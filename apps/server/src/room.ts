@@ -111,6 +111,15 @@ export type RoomView =
       finished: FinishedView | null;
     };
 
+/** 試合の結果のまとめ（人生のお金の処理と、DBへの保存に使う） */
+export type MatchSummary = {
+  seats: { playerId: string; seat: number; money: number }[];
+  draw: boolean;
+  bonusTotalYen: number;
+  remainderYen: number;
+  games: GameResult[];
+};
+
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 const err = (error: string): Result<never> => ({ ok: false, error });
@@ -361,7 +370,7 @@ export class Room {
     if (!cleaned.ok) return cleaned;
     if (!this.chatLimiter.take(id, now)) return err("少し間をあけてから送ってください");
     const message: ChatMessage = { id: this.nextChatId++, seat: player.seat, text: cleaned.text, at: now };
-    this.chatLog.push({ ...message, original: raw, playerId: id });
+    this.chatLog.push({ ...message, original: raw, playerId: id, masked: cleaned.masked });
     if (this.chatLog.length > this.config.chat.maxHistory) this.chatLog.shift();
     return ok(message);
   }
@@ -374,6 +383,25 @@ export class Room {
   /** 運営用：元の文章と送った人を含む記録（モデレーション・保存用） */
   chatRecordForOperator(): readonly StoredChatMessage[] {
     return this.chatLog;
+  }
+
+  /** 席の割り当て（試合が始まってから） */
+  seatAssignments(): { playerId: string; seat: number }[] {
+    if (this.phase === "waiting") return [];
+    return this.players.map((p) => ({ playerId: p.id, seat: p.seat }));
+  }
+
+  /** 試合の結果のまとめ。試合が始まる前は null。途中なら、その時点まで */
+  summary(): MatchSummary | null {
+    const match = this.match;
+    if (!match) return null;
+    return {
+      seats: this.players.map((p) => ({ playerId: p.id, seat: p.seat, money: match.seats[p.seat]?.money ?? 0 })),
+      draw: match.draw,
+      bonusTotalYen: match.bonusTotalYen,
+      remainderYen: match.remainderYen,
+      games: [...this.history],
+    };
   }
 
   /** 部屋にいる参加者の id */
