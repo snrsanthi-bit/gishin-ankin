@@ -5,8 +5,6 @@
  *   GET  /auth/discord       Discord でログイン（Discord の確認画面へ送る）
  *   GET  /auth/discord/callback  Discord から戻ってくるところ。ログインして / へ
  *   POST /auth/dev           開発用の仮ログイン（DEV_LOGIN=1 のときだけ）
- *   POST /auth/bot           Bot のログイン（BOT_LOGIN_SECRET を知っているときだけ。本番で1人でもデバッグできるように）
- *   それ以外の GET           ビルドした画面（staticDir があるとき）
  *   POST /auth/logout        ログアウト
  *   GET  /api/me             自分のアカウント、試合の途中か、今の人生のお金（初めてなら最初の人生を作る）
  *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
@@ -26,17 +24,12 @@ import {
 } from "./auth/cookie.ts";
 import type { DiscordOAuth } from "./auth/discord.ts";
 import type { LifeService } from "./life/service.ts";
-import { serveStatic } from "./static.ts";
 import type { Account } from "./store/types.ts";
 
 export type HttpOptions = {
   auth: AuthService;
   /** 開発用の仮ログインを使えるようにするか（公開する環境では false） */
   devLogin: boolean;
-  /** Bot のログインの合言葉。なければ Bot のログインは使えない */
-  botSecret?: string | null;
-  /** ビルドした画面のフォルダ（本番）。なければ画面は配らない（開発中は Vite が配る） */
-  staticDir?: string | null;
   /** Discord でログイン。設定がなければ null */
   discord?: DiscordOAuth | null;
   newState?: () => string;
@@ -121,24 +114,6 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         return redirect(res, "/", cookies);
       }
 
-      if (method === "POST" && path === "/auth/bot") {
-        const secret = options.botSecret;
-        const given = req.headers["x-bot-secret"];
-        if (!secret || typeof given !== "string" || !sameText(given, secret)) {
-          return json(res, 404, { error: "見つかりません" });
-        }
-        const body = await readJson(req);
-        if (!body.ok) return json(res, body.status, { error: body.error });
-        const name = cleanDevName((body.value as { name?: unknown } | null)?.name);
-        if (!name) return json(res, 400, { error: "名前は1〜20文字で入れてください" });
-        const login = await auth.loginExternal(`bot:${name}`, name, now());
-        res.setHeader(
-          "set-cookie",
-          serializeSessionCookie(login.token, { maxAgeSec: auth.sessionTtlMs / 1000, secure: options.secureCookie }),
-        );
-        return json(res, 200, { account: publicAccount(login.account) });
-      }
-
       if (method === "POST" && path === "/auth/dev") {
         if (!options.devLogin) return json(res, 404, { error: "見つかりません" });
         const body = await readJson(req);
@@ -159,10 +134,6 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         await auth.logout(sessionToken(req));
         res.setHeader("set-cookie", clearSessionCookie(options.secureCookie));
         return json(res, 200, { ok: true });
-      }
-
-      if (options.staticDir && !path.startsWith("/api/") && !path.startsWith("/auth/")) {
-        if (await serveStatic(options.staticDir, req, res)) return;
       }
 
       return json(res, 404, { error: "見つかりません" });

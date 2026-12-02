@@ -9,8 +9,6 @@
     "test": "pnpm -r --if-present test",
     "typecheck": "pnpm -r --if-present typecheck",
     "dev": "pnpm --parallel --filter @gishin-ankin/server --filter @gishin-ankin/web dev",
-    "build": "pnpm --filter @gishin-ankin/web build",
-    "start": "pnpm --filter @gishin-ankin/server start",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @gishin-ankin/server db:migrate",
