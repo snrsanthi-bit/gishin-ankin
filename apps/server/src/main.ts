@@ -11,12 +11,8 @@
  *   DEV_LOGIN=1      開発用の仮ログインを使えるようにする（公開する環境では付けない）
  *   COOKIE_SECURE=1  https で配信するとき
  *   ALLOWED_ORIGINS  WebSocket をつないでよい、別の場所の画面（カンマ区切り）
- *   BOT_LOGIN_SECRET Bot がログインするための合言葉（本番で1人でもデバッグできるように）
- *   STATIC_DIR       ビルドした画面のフォルダ。なければ apps/web/dist があれば使う（本番）
  */
-import { existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { AuthService } from "./auth/auth.ts";
 import { DiscordOAuth, discordConfigFromEnv } from "./auth/discord.ts";
@@ -35,17 +31,11 @@ const revealSec = Number(env["REVEAL_SEC"] ?? DEFAULT_ROOM_CONFIG.revealDelayMs 
 const devLogin = env["DEV_LOGIN"] === "1";
 const secureCookie = env["COOKIE_SECURE"] === "1";
 const allowedOrigins = (env["ALLOWED_ORIGINS"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-const botSecret = env["BOT_LOGIN_SECRET"]?.trim() || null;
-const defaultStatic = fileURLToPath(new URL("../../web/dist", import.meta.url));
-const staticDir = env["STATIC_DIR"] ?? (existsSync(defaultStatic) ? defaultStatic : null);
 
 async function openStore(): Promise<{ store: Store; label: string }> {
   const url = env["DATABASE_URL"];
   if (!url) return { store: new MemoryStore(), label: "メモリ（再起動で消えます）" };
   const { PostgresStore } = await import("./store/postgres.ts");
-  // 表の作成・変更を先に流す（流したものは記録されるので、何度起動しても二重には流れない）
-  const { migrate } = await import("./store/migrate.ts");
-  await migrate(url, (line) => console.log(line));
   return { store: new PostgresStore(url), label: "PostgreSQL" };
 }
 
@@ -77,8 +67,6 @@ const server = createServer(
   createHttpHandler({
     auth,
     devLogin,
-    botSecret,
-    staticDir,
     discord,
     secureCookie,
     lives,
@@ -133,9 +121,6 @@ setInterval(cleanup, 60 * 60 * 1000).unref();
 
 server.listen(port, () => {
   console.log(`サーバー起動：http://localhost:${port}（出資受付 ${thinkSec}秒、結果表示まで ${revealSec}秒）`);
-  const logins = [discord ? "Discord" : null, devLogin ? "開発用の仮ログイン" : null, botSecret ? "Bot" : null]
-    .filter(Boolean)
-    .join("・");
+  const logins = [discord ? "Discord" : null, devLogin ? "開発用の仮ログイン" : null].filter(Boolean).join("・");
   console.log(`保存先：${label}／ログイン：${logins || "なし（設定を確かめてください）"}`);
-  if (staticDir) console.log(`画面：${staticDir}`);
 });
