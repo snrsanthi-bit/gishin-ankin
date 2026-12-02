@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { AuthService } from "./auth/auth.ts";
 import { DiscordOAuth } from "./auth/discord.ts";
@@ -233,4 +236,63 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
   } finally {
     server.close();
   }
+});
+
+describe("HTTP（本番：Bot のログインと、ビルドした画面）", () => {
+  let server: Server;
+  let base: string;
+  const dir = mkdtempSync(join(tmpdir(), "gishin-static-"));
+  mkdirSync(join(dir, "assets"));
+  writeFileSync(join(dir, "index.html"), "<!doctype html><title>疑心暗金</title>");
+  writeFileSync(join(dir, "assets", "app-123.js"), "console.log(1)");
+  writeFileSync(join(tmpdir(), "secret.txt"), "見えてはいけない");
+
+  before(async () => {
+    const auth = new AuthService(new MemoryStore());
+    server = createServer(
+      createHttpHandler({ auth, devLogin: false, secureCookie: true, botSecret: "s3cret", staticDir: dir }),
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(() => server.close());
+
+  const botLogin = (secret: string | null, name = "Bot1") =>
+    fetch(`${base}/auth/bot`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(secret ? { "x-bot-secret": secret } : {}) },
+      body: JSON.stringify({ name }),
+    });
+
+  test("合言葉が合えば Bot はログインできる（クッキーは Secure）。合わなければ 404", async () => {
+    const ok = await botLogin("s3cret");
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("set-cookie") ?? "", /Secure/);
+    assert.equal((await botLogin("wrong")).status, 404);
+    assert.equal((await botLogin(null)).status, 404);
+    assert.equal((await postJson(`${base}/auth/dev`, { name: "x" })).status, 404, "仮ログインは使えないまま");
+  });
+
+  test("画面を配る：index.html、assets は長く覚えさせる、知らない道は index.html", async () => {
+    const top = await fetch(`${base}/`);
+    assert.equal(top.status, 200);
+    assert.match(top.headers.get("content-type") ?? "", /text\/html/);
+    assert.equal(top.headers.get("cache-control"), "no-cache");
+    assert.match(await top.text(), /疑心暗金/);
+
+    const js = await fetch(`${base}/assets/app-123.js`);
+    assert.equal(js.status, 200);
+    assert.match(js.headers.get("content-type") ?? "", /javascript/);
+    assert.match(js.headers.get("cache-control") ?? "", /immutable/);
+
+    assert.match(await (await fetch(`${base}/lobby`)).text(), /疑心暗金/);
+    assert.equal((await fetch(`${base}/nope.png`)).status, 404);
+  });
+
+  test("画面のフォルダの外は読ませない。/api は画面に回さない", async () => {
+    const res = await fetch(`${base}/..%2Fsecret.txt`);
+    assert.notEqual(await res.text(), "見えてはいけない");
+    assert.equal((await fetch(`${base}/api/nope`)).status, 404);
+    assert.equal((await fetch(`${base}/api/me`)).status, 401);
+  });
 });
