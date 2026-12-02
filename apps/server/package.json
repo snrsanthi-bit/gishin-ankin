@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "DEV_LOGIN=1 node --watch --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/main.ts",
     "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/main.ts",
-    "bots": "node --disable-warning=ExperimentalWarning src/dev/bots.ts",
+    "bots": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/dev/bots.ts",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
     "db:migrate": "node --disable-warning=ExperimentalWarning src/store/migrate.ts"
