@@ -73,3 +73,18 @@ pnpm test:db     # DATABASE_URL を開発用DBに向けて pnpm test
 | 作業ブランチ | 個々の作業 | ― |
 
 作業 → epic → ブラウザ版 → main の順に上げる。CI（GitHub Actions）はすべてのブランチで型チェックとテストを実行する。
+
+## 本番（ブラウザ版）
+
+Render（サーバーと画面）＋ Neon（PostgreSQL）の無料枠で動かす。設定は `render.yaml`。
+
+- `browser` ブランチに push すると、Render が自動でビルド・デプロイする
+- ビルドした画面（apps/web/dist）はサーバーが配る。DB の表は起動時に作る
+- 秘密の値（DATABASE_URL・DISCORD_*・BOT_LOGIN_SECRET）は Render の画面で入れる
+- 開発用の仮ログインは使えない。1人でデバッグするときは、手元の `apps/server/.env` にサーバーと同じ `BOT_LOGIN_SECRET` を書いて、Bot を本番につなぐ
+
+```sh
+pnpm bots --url=wss://（サービス名）.onrender.com/ws
+```
+
+- 無料のサーバーは、15分アクセスがないと止まる（次のアクセスで1分ほどかけて起きる）。止まったり再起動したりしても、終わっていない試合は起動時に無効になり、参加費は払い戻される

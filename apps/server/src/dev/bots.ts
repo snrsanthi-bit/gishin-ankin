@@ -7,7 +7,9 @@
  *   pnpm bots --url=ws://localhost:9000/ws --loop   試合が終わったら次の試合へ
  *   pnpm bots --name=Bot2-                         アカウント名の頭（同時に2つ動かすときは変える）
  *
- * Botは開発用の仮ログイン（サーバーを DEV_LOGIN=1 で起動。pnpm dev ならそうなっている）でログインしてからつなぐ
+ * Botは開発用の仮ログイン（サーバーを DEV_LOGIN=1 で起動。pnpm dev ならそうなっている）でログインしてからつなぐ。
+ * 本番につなぐときは、サーバーと同じ BOT_LOGIN_SECRET を apps/server/.env に書いておく（Bot用のログインを使う）
+ *   pnpm bots --url=wss://（サービス名）.onrender.com/ws
  */
 import WebSocket from "ws";
 import { BOT_KINDS, createBot, createRng, type BotKind, type BotView } from "@gishin-ankin/rules";
@@ -24,6 +26,8 @@ const count = Number(args.get("n") ?? 3);
 const loop = args.has("loop");
 const prefix = args.get("name") ?? "Bot";
 const httpBase = url.replace(/^ws/, "http").replace(/\/ws$/, "");
+/** 本番につなぐときの、Bot のログインの合言葉（apps/server/.env の BOT_LOGIN_SECRET） */
+const botSecret = process.env["BOT_LOGIN_SECRET"]?.trim() || null;
 const rng = createRng(Number(args.get("seed") ?? Date.now()));
 const kinds = (args.get("kinds") ?? "").split(",").filter(Boolean) as BotKind[];
 
@@ -34,19 +38,25 @@ for (let i = 0; i < count; i++) {
   );
 }
 
-/** 仮ログインして、クッキー（sid=…）をもらう */
+/** 仮ログイン（本番では Bot 用のログイン）をして、クッキー（sid=…）をもらう */
 async function login(name: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${httpBase}/auth/dev`, {
+    res = await fetch(`${httpBase}${botSecret ? "/auth/bot" : "/auth/dev"}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(botSecret ? { "x-bot-secret": botSecret } : {}) },
       body: JSON.stringify({ name }),
     });
   } catch {
     throw new Error(`サーバーにつながりません（${httpBase}）`);
   }
-  if (res.status === 404) throw new Error("仮ログインが使えません。サーバーを DEV_LOGIN=1 で起動してください");
+  if (res.status === 404) {
+    throw new Error(
+      botSecret
+        ? "Bot のログインが使えません。サーバーと同じ BOT_LOGIN_SECRET か確かめてください"
+        : "仮ログインが使えません。サーバーを DEV_LOGIN=1 で起動してください（本番なら BOT_LOGIN_SECRET を .env に書く）",
+    );
+  }
   if (!res.ok) throw new Error(`ログインできません（${res.status}）`);
   const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
   if (!cookie) throw new Error("ログインのクッキーがもらえません");
