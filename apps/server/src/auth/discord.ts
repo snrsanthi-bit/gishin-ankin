@@ -64,16 +64,39 @@ export class DiscordOAuth {
         redirect_uri: this.config.redirectUri,
       }).toString(),
     });
-    if (!tokenRes.ok) throw new Error(`Discord のトークンをもらえません（${tokenRes.status}）`);
+    if (!tokenRes.ok) throw new Error(`Discord のトークンをもらえません（${await describeFailure(tokenRes)}）`);
     const token = (await tokenRes.json()) as { access_token?: unknown };
     if (typeof token.access_token !== "string") throw new Error("Discord のトークンの形が正しくありません");
 
     const meRes = await this.fetch(ME_URL, { headers: { authorization: `Bearer ${token.access_token}` } });
-    if (!meRes.ok) throw new Error(`Discord の本人の情報をもらえません（${meRes.status}）`);
+    if (!meRes.ok) throw new Error(`Discord の本人の情報をもらえません（${await describeFailure(meRes)}）`);
     const me = (await meRes.json()) as { id?: unknown; username?: unknown; global_name?: unknown };
     if (typeof me.id !== "string" || !/^\d{1,30}$/.test(me.id)) throw new Error("Discord の本人の情報の形が正しくありません");
     return { id: me.id, displayName: cleanDisplayName(me.global_name, me.username) };
   }
+}
+
+/**
+ * 失敗の中身をログ用に短くまとめる。
+ * 429 には「Discord の利用制限」と「Cloudflare によるIPの一時ブロック（error code: 1015）」の2種類があり、
+ * 後者はサーバーの出口IP（共有）が原因で、こちらのコードでは直せない。どちらかをログで見分けられるようにする。
+ * 本文は先頭だけ。秘密の値は返ってこない（返ってくるのはエラーの説明だけ）
+ */
+async function describeFailure(res: Response): Promise<string> {
+  const parts = [String(res.status)];
+  const retryAfter = res.headers.get("retry-after");
+  if (retryAfter) parts.push(`retry-after ${retryAfter}秒`);
+  let body = "";
+  try {
+    body = await res.text();
+  } catch {
+    // 本文が読めなくても、状態コードだけで記録する
+  }
+  if (/error code:\s*1015/i.test(body)) parts.push("Cloudflare のIPブロック（1015）");
+  else if (/global rate limit/i.test(body)) parts.push("Discord 全体の利用制限");
+  const snippet = body.replace(/\s+/g, " ").trim().slice(0, 160);
+  if (snippet) parts.push(snippet);
+  return parts.join("／");
 }
 
 /** 表示名（本人のロビーにだけ出す）。表示名 → ユーザー名の順に使い、32文字までにする */
