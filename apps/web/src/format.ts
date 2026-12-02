@@ -38,3 +38,34 @@ export function signedMan(v: number): string {
 /** 席ごとの形。色だけに頼らず、形でも見分けられるようにする（UI規則 8） */
 export const SEAT_SHAPES = ["●", "▲", "■", "◆"] as const;
 export const seatShape = (seat: number): string => SEAT_SHAPES[seat % SEAT_SHAPES.length] ?? "●";
+
+/** 試合の元手（参加費のうち、試合内の所持金になる分）。サーバーの設定（stake）と同じ値 */
+export const STAKE = 100;
+
+/** 参加費の内訳：元手と上乗せ分（端数の割引は差し引いたあと） */
+export function feeBreakdown(nextFee: number): { stake: number; surcharge: number } {
+  return { stake: Math.min(STAKE, nextFee), surcharge: Math.max(0, nextFee - STAKE) };
+}
+
+/** 次の試合に入るときに借りる額（現金で足りない分） */
+export const borrowFor = (nextFee: number, cash: number): number => Math.max(0, nextFee - cash);
+
+/**
+ * 窓の外の空（UI規則：ロビー「借金の重さを窓の外の空で見せる」）
+ * 借入の上限に対して、どれだけ借りているかで4段階：0 昼・1 夕方・2 日暮れ・3 夜
+ */
+export type SkyStage = 0 | 1 | 2 | 3;
+export function skyStage(debt: number, borrowingCap: number): SkyStage {
+  if (debt <= 0) return 0;
+  if (borrowingCap <= 0) return 3;
+  const r = debt / borrowingCap;
+  if (r < 1 / 3) return 1;
+  if (r < 2 / 3) return 2;
+  return 3;
+}
+
+/** 経過時間の表示（0:35、12:05） */
+export function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
