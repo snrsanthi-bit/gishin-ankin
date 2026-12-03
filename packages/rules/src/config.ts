@@ -18,8 +18,12 @@ export type RulesConfig = {
   alphaBp: number;
   /** 協力ボーナスの上乗せ倍率 γ（bp） */
   gammaBp: number;
-  /** 単独出資ボーナス倍率 β（bp） */
+  /** 単独出資ボーナス倍率 β（bp）。単独出資は返金されたうえで、このボーナスが付く */
   betaBp: number;
+  /** 過半数が出資したときの、0円の人の分配の重み（bp。出資した人を 10000 とする） */
+  freeRiderShareBp: number;
+  /** 誰も出資しなかったときの罰（各自の所持金に対する割合、bp）。運営に入る */
+  idlePenaltyBp: number;
   /** Drawに必要な連続回数 */
   drawStreak: number;
   /** 棄権になる連続不在ゲーム数 */
@@ -39,7 +43,9 @@ export const DEFAULT_CONFIG: RulesConfig = {
   stake: 100,
   alphaBp: 500,
   gammaBp: 1500,
-  betaBp: 10000,
+  betaBp: 2500,
+  freeRiderShareBp: 5000,
+  idlePenaltyBp: 500,
   drawStreak: 5,
   absentForfeitGames: 3,
   interestBp: 1000,

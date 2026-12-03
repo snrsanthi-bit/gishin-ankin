@@ -13,8 +13,8 @@
  * - 後から来た人は、次のゲームの受付が始まるときに、Botの席に入れ替わって座る
  */
 import {
-  BOT_KINDS,
   DEFAULT_CONFIG,
+  PRACTICE_BOT_KINDS,
   botViewOf,
   createBot,
   createRng,
@@ -97,6 +97,8 @@ export type LastGameView = {
   contribution: number;
   distributionYen: number;
   bonusYen: number;
+  /** 誰も出資しなかったときに払った罰（円） */
+  penaltyYen: number;
   moneyAfter: number;
   streakAfter: number;
 };
@@ -278,7 +280,7 @@ export class Room {
 
   /** 性格は席に座るたびに選ぶ（前の試合の印象が当てにならないように） */
   private newBot(): Bot {
-    const kind = BOT_KINDS[Math.floor(this.rng() * BOT_KINDS.length)] ?? "allIn";
+    const kind = PRACTICE_BOT_KINDS[Math.floor(this.rng() * PRACTICE_BOT_KINDS.length)] ?? "reader";
     return createBot(kind, this.rng);
   }
 
@@ -529,6 +531,7 @@ export class Room {
               contribution: lastMine.contribution,
               distributionYen: lastMine.distributionYen,
               bonusYen: lastMine.bonusYen,
+              penaltyYen: lastMine.penaltyYen ?? 0,
               moneyAfter: lastMine.moneyAfter,
               streakAfter: lastResult.streakAfter,
             }

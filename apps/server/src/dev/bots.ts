@@ -119,6 +119,8 @@ async function connectBot(name: string, kind: BotKind) {
       isTop: v.isTop,
       streakBroken: v.last !== null && v.last.streakAfter === 0,
       myLastAllIn: v.last !== null && v.last.moneyBefore >= 1 && v.last.contribution === v.last.moneyBefore,
+      // 画面に出る数字から分かる範囲で：連続が続いた＝全員協力、罰を払った＝誰も出さなかった
+      lastKind: v.last === null ? null : v.last.streakAfter > 0 ? "allIn" : v.last.penaltyYen > 0 ? "none" : "normal",
     };
     const amount = bot.decide(view) ?? 0;
     // 人間らしく、少し考えてから出す

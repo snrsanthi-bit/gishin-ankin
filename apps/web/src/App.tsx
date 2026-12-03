@@ -512,7 +512,12 @@ function MyArea(props: { view: MatchView; send: Send; settlement: SettlementView
           <span className="money">{view.you.money}</span>
           <span className="unit">万</span>
         </div>
-        {l && (
+        {l && l.penaltyYen > 0 && (
+          <div className="last" title="前のゲーム：誰も出資しなかったので、所持金の一部を払った">
+            −{man(l.penaltyYen)}（誰も出資せず）
+          </div>
+        )}
+        {l && l.penaltyYen === 0 && (
           <div className="last" title="前のゲーム：出資／分配／ボーナス">
             −{l.contribution} ＋{man(l.distributionYen)} ＋{man(l.bonusYen)}
           </div>
