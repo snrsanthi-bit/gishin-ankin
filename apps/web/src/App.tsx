@@ -280,6 +280,7 @@ function Table(props: {
           )}
           {view.phase === "playing" && view.stage === "revealing" && <Tallying />}
         </div>
+        <VoteBar view={view} send={send} />
         <Chat messages={props.chat} mySeat={view.you.seat} onSend={props.sendChat} />
       </section>
 
@@ -288,6 +289,63 @@ function Table(props: {
         {props.error && <p className="toast">{props.error}</p>}
       </section>
     </main>
+  );
+}
+
+const HANGED_RULE =
+  "投票で吊られた席。0円のとき、出資した人が半分以下なら分配を受け取れず、過半数なら分配が半分になる。出資したときは普通どおり";
+
+function HangedTag() {
+  return (
+    <span className="hanged-tag" title={HANGED_RULE}>
+      吊
+    </span>
+  );
+}
+
+/**
+ * 投票（決定事項3-3）：投票権が残っていれば「投票を提案」。2人が賛成したら投票が始まり、席の「吊る」で票を入れる。
+ * 誰が賛成したか・誰が誰に入れたかは出さない
+ */
+function VoteBar({ view, send }: { view: MatchView; send: Send }) {
+  if (view.phase !== "playing" || view.you.forfeited) return null;
+  const v = view.vote;
+  const result =
+    v.last && v.last.game === view.game ? (
+      <span className="vote-result">
+        {v.last.hangedSeat === null ? "投票：誰も吊られなかった" : <>投票：<SeatMark seat={v.last.hangedSeat} /> が吊られた</>}
+      </span>
+    ) : null;
+  if (view.stage !== "accepting") return result ? <div className="vote-bar">{result}</div> : null;
+  if (v.open) {
+    return (
+      <div className="vote-bar open" title="2票以上集まった席が吊られる（同数なら誰も吊られない）。票は締め切りまで変えられる">
+        🗳 投票中：吊る席を選んでください{v.myBallot !== null && <>（<SeatMark seat={v.myBallot} /> に投票済み）</>}
+      </div>
+    );
+  }
+  return (
+    <div className="vote-bar">
+      {result}
+      {v.right ? (
+        <button
+          className={`small ${v.myProposal ? "on" : ""}`}
+          onClick={() => send({ type: "proposeVote", on: !v.myProposal })}
+          title={`${v.needed}人が賛成すると投票が始まる。賛成した人は投票権を失う（1試合に1回）。もう一度押すと取り消し`}
+        >
+          {v.myProposal ? "提案を取り消す" : "投票を提案"}
+        </button>
+      ) : (
+        <span className="muted" title="投票権は1試合に1回。もう使った">
+          投票権なし
+        </span>
+      )}
+      {v.proposals > 0 && (
+        <span className="vote-count">
+          賛成 {v.proposals}/{v.needed}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -375,8 +433,10 @@ function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; c
     view.you.moneyChecksLeft > 0 &&
     !view.you.forfeited &&
     !seat.forfeited;
+  const canVote = view.phase === "playing" && view.vote.open && !view.you.forfeited && !seat.forfeited;
+  const voted = view.vote.myBallot === seat.seat;
   return (
-    <div className={`seat s${seat.seat} ${state.cls}`} title={state.label}>
+    <div className={`seat s${seat.seat} ${state.cls} ${seat.hanged ? "hanged" : ""}`} title={state.label}>
       <div className="seat-name">
         <SeatMark seat={seat.seat} />
         {seat.bot && (
@@ -384,6 +444,7 @@ function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; c
             Bot
           </span>
         )}
+        {seat.hanged && <HangedTag />}
       </div>
       <div className="envelope" aria-label={state.label}>
         {state.icon}
@@ -393,6 +454,15 @@ function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; c
           {c.money}万
         </div>
       ))}
+      {canVote && (
+        <button
+          className={`small vote-btn ${voted ? "on" : ""}`}
+          onClick={() => send({ type: "vote", seat: seat.seat })}
+          title="この席を吊る票を入れる（締め切りまで変えられる）"
+        >
+          {voted ? "🗳 投票済み" : "🗳 吊る"}
+        </button>
+      )}
       {canCheck && (
         <details className="fold">
           <summary title="所持金を確認" aria-label="所持金を確認">
@@ -511,6 +581,7 @@ function MyArea(props: { view: MatchView; send: Send; settlement: SettlementView
               ♛
             </span>
           )}
+          {view.seats.find((x) => x.seat === view.you.seat)?.hanged && <HangedTag />}
         </div>
         <div className="coins" title="あなたの試合内所持金">
           <span className="coin-icon">◎</span>

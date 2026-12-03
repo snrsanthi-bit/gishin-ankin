@@ -178,6 +178,16 @@ export class Hub {
         this.afterChange(room, now);
         break;
       }
+      case "proposeVote": {
+        const r = room.proposeVote(id, msg.on);
+        if (!r.ok) return send(conn, { type: "error", message: r.error });
+        break;
+      }
+      case "vote": {
+        const r = room.castVote(id, msg.seat);
+        if (!r.ok) return send(conn, { type: "error", message: r.error });
+        break;
+      }
       case "checkMoney": {
         const r = room.checkMoney(id, msg.seat);
         if (!r.ok) return send(conn, { type: "error", message: r.error });

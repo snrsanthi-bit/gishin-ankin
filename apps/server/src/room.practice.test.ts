@@ -35,7 +35,7 @@ test("練習試合：空いた席をBotで埋めて始まる。Botの席は Bot 
   assert.equal(v.seats.length, 4);
   assert.equal(v.seats.filter((s) => s.bot).length, 3);
   assert.equal(v.seats.find((s) => s.seat === v.you.seat)?.bot, false);
-  assert.deepEqual(Object.keys(v.seats[0] ?? {}).sort(), ["bot", "confirmed", "connected", "forfeited", "seat"]);
+  assert.deepEqual(Object.keys(v.seats[0] ?? {}).sort(), ["bot", "confirmed", "connected", "forfeited", "hanged", "seat"]);
   // Botは参加者の一覧に入らない（画面情報やチャットを送る相手ではない）
   assert.deepEqual(room.playerIds(), ["a"]);
   assert.ok(room.seatAssignments().filter((s) => s.bot).every((s) => s.playerId.startsWith(BOT_ID_PREFIX)));

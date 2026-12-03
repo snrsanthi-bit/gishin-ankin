@@ -11,6 +11,11 @@ export type Seat = {
   absentStreak: number;
   /** 棄権済みか（以降の分配・Draw判定から外れる） */
   forfeited: boolean;
+  /**
+   * 投票で吊られたか（決定事項3-3）。吊られた席は、0円のときの取り分が減る。
+   * 吊る前の記録にはない
+   */
+  hanged?: boolean;
 };
 
 export type MatchState = {
@@ -37,8 +42,8 @@ export type MatchState = {
 export type Contribution = number | null;
 
 /**
- * none：誰も出資しなかった（罰）／solo・few：出資が半数以下（返金＋ボーナス）／
- * allIn：全員が全額出資／normal：過半数が出資（山分け。0円の人の取り分は少ない）
+ * none：誰も出資しなかった（罰）／solo：1人だけ出資／allIn：全員が全額出資／normal：それ以外。
+ * few は、少人数なら返金していた頃（2026-12-04 の一時期）の記録にだけある
  */
 export type GameKind = "none" | "solo" | "few" | "allIn" | "normal";
 
@@ -85,13 +90,13 @@ function splitYen(yen: number): [man: number, remainderYen: number] {
 
 /**
  * 1ゲームを解決する。state は変更せず、新しい state と結果を返す。
- * 分け方（決定事項3章、2026-12-04 変更。n は参加中＝棄権していない人数、k は出資した人数）：
- * - k = 0：誰も出資しなかった。全員が所持金の idlePenaltyBp を払い、プールに入る
- * - k ≥ 1 でプールがあれば、出資した人へ出資比率で配る（1人あたり自分の出資額まで。残りは持ち越し）
- * - k ≤ n/2：出資した額はそのまま本人に戻り、ボーナス（単独 β、それ以外 α）が付く。0円の人には何も入らない
- * - k > n/2：出資総額 S を山分けする。0円の人の取り分は出資した人の freeRiderShareBp 倍。
- *   ボーナスは α（全員が全額出資なら α＋γ）
- * ボーナス原資 = 倍率 × S を出資比率で配るので、受け取るボーナスは 倍率 × c。
+ * 分け方（決定事項3章。公共財ゲーム）：
+ * - 出資総額 S を、参加中（棄権していない）の全員で分け合う
+ * - ボーナス：1人だけ出資なら β、全員が全額出資なら α＋γ、それ以外は α。原資 = 倍率 × S を出資比率で配る
+ * - 誰も出資しなかったら、全員が所持金の idlePenaltyBp を払い、プールに入る
+ * - プールは、次に出資した人へ出資比率で配る（1人あたり自分の出資額まで。残りは持ち越し）
+ * - 吊られた席（決定事項3-3）は、0円のときの取り分が減る：出資した人が半数以下なら0、
+ *   過半数なら出資した人の freeRiderShareBp 倍。浮いた分はほかの人で分ける。出資したときは今までどおり
  * 1万円未満は切り捨てて、端数の積立に入れる。
  */
 export function resolveGame(
@@ -116,19 +121,15 @@ export function resolveGame(
   const total = contributions.reduce((a, b) => a + b, 0);
   const contributors = contributions.filter((c) => c > 0).length;
   const allIn = state.seats.every((s, i) => !active[i] || (s.money >= 1 && contributions[i] === s.money));
-  const refund = contributors > 0 && contributors * 2 <= n;
 
   let kind: GameKind;
   let rateBp: number;
   if (contributors === 0) {
     kind = "none";
     rateBp = 0;
-  } else if (contributors === 1 && refund) {
+  } else if (contributors === 1) {
     kind = "solo";
     rateBp = config.betaBp;
-  } else if (refund) {
-    kind = "few";
-    rateBp = config.alphaBp;
   } else if (allIn) {
     kind = "allIn";
     rateBp = config.alphaBp + config.gammaBp;
@@ -137,9 +138,15 @@ export function resolveGame(
     rateBp = config.alphaBp;
   }
 
-  // 山分けの重み：出資した人は BP、0円の人は freeRiderShareBp
-  const weightOf = (c: number) => (c > 0 ? BP : config.freeRiderShareBp);
-  const totalWeight = contributions.reduce((a, c, i) => a + (active[i] ? weightOf(c) : 0), 0);
+  // 分け合う重み：ふつうは全員 BP。吊られた席が0円なら減らす（出資が半数以下なら0、過半数なら freeRiderShareBp）
+  const few = contributors * 2 <= n;
+  const weightOf = (i: number) => {
+    const s = state.seats[i];
+    if (!active[i] || !s) return 0;
+    if (s.hanged && (contributions[i] ?? 0) === 0) return few ? 0 : config.freeRiderShareBp;
+    return BP;
+  };
+  const totalWeight = state.seats.reduce((a, _, i) => a + weightOf(i), 0);
   let poolYen = state.poolYen;
   const poolOf = (c: number) => (total > 0 ? Math.min(c * YEN_PER_MAN, Math.floor((state.poolYen * c) / total)) : 0);
 
@@ -155,10 +162,8 @@ export function resolveGame(
     let penaltyYen = 0;
     if (kind === "none") {
       penaltyYen = Math.floor((s.money * YEN_PER_MAN * config.idlePenaltyBp) / BP);
-    } else if (refund) {
-      distributionYen = c * YEN_PER_MAN;
     } else {
-      distributionYen = Math.floor((total * YEN_PER_MAN * weightOf(c)) / totalWeight);
+      distributionYen = Math.floor((total * YEN_PER_MAN * weightOf(i)) / totalWeight);
     }
     const bonusYen = (c * rateBp * YEN_PER_MAN) / BP; // c は万円、rateBp/BP を掛けて円に
     const fromPool = poolOf(c);
@@ -169,7 +174,7 @@ export function resolveGame(
     const absent = inputs[i] === null || inputs[i] === undefined;
     const absentStreak = absent ? s.absentStreak + 1 : 0;
     seatResults.push({ contribution: c, distributionYen, bonusYen, penaltyYen, poolYen: fromPool, moneyBefore: s.money, moneyAfter: money });
-    return { money, absentStreak, forfeited: absentStreak >= config.absentForfeitGames };
+    return { ...s, money, absentStreak, forfeited: absentStreak >= config.absentForfeitGames };
   });
 
   const bonusTotalYen = state.bonusTotalYen + (total * rateBp * YEN_PER_MAN) / BP;
@@ -196,4 +201,10 @@ export function resolveGame(
     state: { seats, gamesPlayed, streak, bonusTotalYen, remainderYen, poolYen, draw, finished },
     result: { kind, totalContribution: total, seats: seatResults, streakAfter: streak, draw },
   };
+}
+
+/** 投票で吊る（決定事項3-3）。吊られた席は、次のゲームから0円のときの取り分が減る。何度吊っても効果は同じ */
+export function hangSeat(state: MatchState, seat: number): MatchState {
+  if (!state.seats[seat]) throw new Error("その席はありません");
+  return { ...state, seats: state.seats.map((s, i) => (i === seat ? { ...s, hanged: true } : s)) };
 }
