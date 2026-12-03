@@ -42,6 +42,16 @@ export type HubOptions = {
   matchWaitMs?: number;
   /** 練習試合が終わってから、次の練習試合を始めるまで（結果を見る時間） */
   practiceNextMs?: number;
+  /** 本番の誘いの返事を待つ時間（設計_epic-practice の INVITE_SEC） */
+  inviteMs?: number;
+};
+
+/** 4人そろったときの本番の誘い。返事が要るのは、誘った時点で練習中だった人だけ */
+type Invite = {
+  members: string[];
+  needs: Set<string>;
+  accepted: Set<string>;
+  deadline: number;
 };
 
 type QueueEntry = {
@@ -62,6 +72,8 @@ export class Hub {
   private queue: QueueEntry[] = [];
   private readonly matchWaitMs: number;
   private readonly practiceNextMs: number;
+  private readonly inviteMs: number;
+  private invites: Invite[] = [];
   /** 終わった練習試合の、次の練習試合を始める時刻 */
   private readonly practiceNextAt = new WeakMap<Room, number>();
   private readonly connsOf = new Map<string, Set<Conn>>();
@@ -85,6 +97,7 @@ export class Hub {
     this.newMatchId = options.newMatchId ?? randomUUID;
     this.matchWaitMs = options.matchWaitMs ?? 60_000;
     this.practiceNextMs = options.practiceNextMs ?? 10_000;
+    this.inviteMs = options.inviteMs ?? 20_000;
   }
 
   /** お金の処理（非同期）がすべて終わるまで待つ（テスト用） */
@@ -143,10 +156,20 @@ export class Hub {
       }
       case "leaveQueue": {
         if (!this.isQueued(id)) return this.sendQueueState(id, now);
-        this.queue = this.queue.filter((e) => e.id !== id);
-        this.sendQueueViews(now);
+        this.dequeue(id, now);
         this.sendQueueState(id, now);
         if (!this.roomOf.has(id)) for (const c of this.connsOf.get(id) ?? []) send(c, { type: "left" });
+        return;
+      }
+      case "invite": {
+        const invite = this.inviteOf(id);
+        if (!invite || !invite.needs.has(id)) return send(conn, { type: "error", message: "誘いはもう終わっています" });
+        if (msg.accept) {
+          invite.accepted.add(id);
+          if ([...invite.needs].every((m) => invite.accepted.has(m))) this.startFromInvite(invite, now);
+        } else {
+          this.closeInvite(invite, [id], now);
+        }
         return;
       }
     }
@@ -208,11 +231,8 @@ export class Hub {
     if (conns && conns.size > 0) return; // 別のタブでまだつながっている
     this.connsOf.delete(id);
     const now = Date.now();
-    if (this.isQueued(id)) {
-      // 待っている間に切断したら、待ち行列から外れる
-      this.queue = this.queue.filter((q) => q.id !== id);
-      this.sendQueueViews(now);
-    }
+    // 待っている間に切断したら、待ち行列から外れる（誘いの途中なら、断ったのと同じ）
+    if (this.isQueued(id)) this.dequeue(id, now);
     const room = this.roomOf.get(id);
     if (!room) return;
     if (room.kind === "practice") {
@@ -243,6 +263,15 @@ export class Hub {
       this.closeIfEmpty(room, now);
       const nextAt = this.practiceNextAt.get(room);
       if (room.phase === "finished" && nextAt !== undefined && now >= nextAt) this.restartPractice(room, now);
+    }
+    // 返事の締め切りを過ぎた誘い：返事をしていない人は断ったものとする
+    for (const invite of [...this.invites]) {
+      if (now < invite.deadline) continue;
+      this.closeInvite(
+        invite,
+        [...invite.needs].filter((m) => !invite.accepted.has(m)),
+        now,
+      );
     }
     // 待ち始めて一定時間たった人に、練習試合を勧める
     for (const q of this.queue) {
@@ -294,24 +323,76 @@ export class Hub {
   }
 
   /** 待ち行列の先頭から4人ずつ、本番の部屋に入れて試合を始める */
+  /**
+   * 待ち行列の先頭から4人ずつ組にする（誘いの返事を待っている人は除く）。
+   * 練習中の人がいなければすぐ本番を始め、いれば練習中の人にだけ誘いを出す
+   * （待ち続けている人は「参加する」を押した時点で本番に同意している。設計_epic-practice 1章）
+   */
   private matchQueue(now: number): void {
     const n = this.roomConfig.players;
-    while (this.queue.length >= n) {
-      const group = this.queue.slice(0, n);
-      this.queue = this.queue.slice(n);
-      const room = this.createRoom();
-      for (const { id } of group) {
-        // 練習中の人は、練習試合を抜けて（席はBotが引き継ぐ）本番へ
-        const practice = this.roomOf.get(id);
-        if (practice?.kind === "practice") this.leavePractice(id, practice, now);
-        room.join(id, now);
-        this.roomOf.set(id, room);
+    for (;;) {
+      const group = this.queue.filter((q) => !this.inviteOf(q.id)).slice(0, n);
+      if (group.length < n) return;
+      const members = group.map((q) => q.id);
+      const needs = members.filter((id) => this.roomOf.get(id)?.kind === "practice");
+      if (needs.length === 0) {
+        this.startReal(members, now);
+        continue;
       }
-      this.broadcast(room, now);
-      this.afterChange(room, now);
-      this.sendToRoom(room, { type: "chatHistory", messages: room.chatHistory() });
-      for (const { id } of group) this.sendQueueState(id, now);
+      const invite: Invite = { members, needs: new Set(needs), accepted: new Set(), deadline: now + this.inviteMs };
+      this.invites.push(invite);
+      for (const id of needs) for (const c of this.connsOf.get(id) ?? []) send(c, { type: "invite", deadline: invite.deadline });
+      for (const id of members) this.sendQueueState(id, now);
     }
+  }
+
+  private inviteOf(id: string): Invite | undefined {
+    return this.invites.find((i) => i.members.includes(id));
+  }
+
+  /** 待ち行列から外す。誘いの途中なら、その人が断ったのと同じ扱いにする */
+  private dequeue(id: string, now: number): void {
+    const invite = this.inviteOf(id);
+    if (invite) return this.closeInvite(invite, [id], now);
+    this.queue = this.queue.filter((q) => q.id !== id);
+    this.sendQueueViews(now);
+  }
+
+  /** 全員が受けた：本番を始める */
+  private startFromInvite(invite: Invite, now: number): void {
+    this.invites = this.invites.filter((i) => i !== invite);
+    this.startReal(invite.members, now);
+    for (const id of invite.members) for (const c of this.connsOf.get(id) ?? []) send(c, { type: "inviteClosed", result: "started" });
+  }
+
+  /** 誰かが断った（時間切れ・切断を含む）：断った人は待ち行列から外し、ほかの人は順番そのままで待ち行列に戻す */
+  private closeInvite(invite: Invite, declined: string[], now: number): void {
+    this.invites = this.invites.filter((i) => i !== invite);
+    this.queue = this.queue.filter((q) => !declined.includes(q.id));
+    for (const id of invite.members) {
+      const result = declined.includes(id) ? "removed" : "returned";
+      for (const c of this.connsOf.get(id) ?? []) send(c, { type: "inviteClosed", result });
+    }
+    this.matchQueue(now);
+    this.sendQueueViews(now);
+    for (const id of invite.members) this.sendQueueState(id, now);
+  }
+
+  /** 本番の部屋を作って始める（練習中の人は練習を抜ける） */
+  private startReal(members: string[], now: number): void {
+    this.queue = this.queue.filter((q) => !members.includes(q.id));
+    const room = this.createRoom();
+    for (const id of members) {
+      // 練習中の人は、練習試合を抜けて（席はBotが引き継ぐ）本番へ
+      const practice = this.roomOf.get(id);
+      if (practice?.kind === "practice") this.leavePractice(id, practice, now);
+      room.join(id, now);
+      this.roomOf.set(id, room);
+    }
+    this.broadcast(room, now);
+    this.afterChange(room, now);
+    this.sendToRoom(room, { type: "chatHistory", messages: room.chatHistory() });
+    for (const id of members) this.sendQueueState(id, now);
   }
 
   /** 練習試合で遊ぶ：Botの席がある練習試合に途中参加する（人間が多いほうへ）。なければ新しく作る */
@@ -395,7 +476,13 @@ export class Hub {
     const practicing = this.roomOf.get(id)?.kind === "practice";
     let practiceOffer: QueueView["practiceOffer"] = "none";
     if (q && !practicing && now - q.since >= this.matchWaitMs) practiceOffer = q.keptWaiting ? "available" : "ask";
-    const queue: QueueView = { queued: q !== undefined, since: q?.since ?? null, practicing, practiceOffer };
+    const queue: QueueView = {
+      queued: q !== undefined,
+      since: q?.since ?? null,
+      practicing,
+      practiceOffer,
+      inviting: this.inviteOf(id) !== undefined,
+    };
     for (const c of this.connsOf.get(id) ?? []) send(c, { type: "queue", queue });
   }
 
