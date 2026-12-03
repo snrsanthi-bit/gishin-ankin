@@ -149,7 +149,12 @@ export type FinishedView = {
   nextFee: number;
   /** 牌譜：各ゲームの席ごとの出資額（棄権した席は null） */
   record: (number | null)[][];
+  /** 牌譜：投票が開かれたゲームと、吊られた席（誰も吊られなければ null）。誰が誰に入れたかは残さない */
+  votes: VoteRecord[];
 };
+
+/** 投票の記録。game はそのゲームの番号（1から） */
+export type VoteRecord = { game: number; hangedSeat: number | null };
 
 export type RoomView =
   | {
@@ -194,6 +199,7 @@ export type MatchSummary = {
   bonusTotalYen: number;
   remainderYen: number;
   games: GameResult[];
+  votes: VoteRecord[];
 };
 
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
@@ -230,7 +236,8 @@ export class Room {
   private ballots = new Map<number, number>();
   /** 締め切りで集計したが、まだ表示していない投票の結果（表示の瞬間に吊る） */
   private pendingVote: { hangedSeat: number | null } | null = null;
-  private lastVote: { game: number; hangedSeat: number | null } | null = null;
+  /** この試合で行われた投票（牌譜に残す） */
+  private readonly votes: VoteRecord[] = [];
 
   constructor(config: RoomConfig = DEFAULT_ROOM_CONFIG, seed = Math.floor(Math.random() * 1e9), kind: RoomKind = "real") {
     this.config = config;
@@ -601,7 +608,7 @@ export class Room {
     if (this.pendingVote) {
       const { hangedSeat } = this.pendingVote;
       if (hangedSeat !== null) this.match = hangSeat(this.match, hangedSeat);
-      this.lastVote = { game: this.history.length, hangedSeat };
+      this.votes.push({ game: this.history.length, hangedSeat });
       this.pendingVote = null;
     }
     this.stage = "accepting";
@@ -647,6 +654,7 @@ export class Room {
         rank: 1 + match.seats.filter((s) => s.money > money).length,
         nextFee: this.nextFee ?? this.config.rules.stake,
         record: this.history.map((g) => g.seats.map((s) => (s ? s.contribution : null))),
+        votes: [...this.votes],
       };
     }
 
@@ -687,7 +695,7 @@ export class Room {
         myProposal: this.proposals.has(player.seat),
         open: this.voteOpen && this.stage === "accepting",
         myBallot: this.ballots.get(player.seat) ?? null,
-        last: this.lastVote,
+        last: this.votes.at(-1) ?? null,
       },
       last:
         lastResult && lastMine
@@ -749,6 +757,7 @@ export class Room {
       bonusTotalYen: match.bonusTotalYen,
       remainderYen: match.remainderYen,
       games: [...this.history],
+      votes: [...this.votes],
     };
   }
 

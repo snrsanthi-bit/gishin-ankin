@@ -164,3 +164,26 @@ test("練習試合：連続が途切れたら、Botも賛成したり票を入�
   }
   assert.ok(sawVote || view(room, "a").vote.last !== null, "Botが投票に関わった");
 });
+
+test("牌譜に、投票が開かれたゲームと吊られた席が残る（誰が誰に入れたかは残さない）", () => {
+  const room = fullRoom();
+  const d = seatOf(room, "d");
+  room.proposeVote("a", true);
+  room.proposeVote("b", true);
+  room.castVote("a", d);
+  room.castVote("b", d);
+  play(room, {});
+  play(room, {});
+  room.proposeVote("c", true);
+  room.proposeVote("d", true);
+  room.castVote("c", seatOf(room, "a"));
+  room.castVote("d", seatOf(room, "b"));
+  play(room, {});
+  const expected = [
+    { game: 1, hangedSeat: d },
+    { game: 3, hangedSeat: null },
+  ];
+  assert.deepEqual(room.summary()?.votes, expected);
+  for (let g = 3; g < 10 && room.phase === "playing"; g++) play(room, {});
+  assert.deepEqual(view(room, "a").finished?.votes, expected);
+});

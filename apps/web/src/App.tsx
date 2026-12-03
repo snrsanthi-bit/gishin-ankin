@@ -724,20 +724,28 @@ function Finished(props: { view: MatchView; send: Send; settlement: SettlementVi
                   </th>
                 ))}
                 <th />
+                <th title="投票が開かれたゲーム。吊られた席（票が割れたら「なし」）">投票</th>
               </tr>
             </thead>
             <tbody>
-              {f.record.map((row, gi) => (
-                <tr key={gi}>
-                  <th>{gi + 1}</th>
-                  {row.map((c, si) => (
-                    <td key={si} className={si === view.you.seat ? "me" : ""}>
-                      {c === null ? "✕" : c}
+              {f.record.map((row, gi) => {
+                const vote = f.votes.find((v) => v.game === gi + 1);
+                return (
+                  <tr key={gi}>
+                    <th>{gi + 1}</th>
+                    {row.map((c, si) => (
+                      <td key={si} className={`${si === view.you.seat ? "me" : ""} ${vote?.hangedSeat === si ? "hanged-cell" : ""}`}>
+                        {c === null ? "✕" : c}
+                        {vote?.hangedSeat === si && <HangedTag />}
+                      </td>
+                    ))}
+                    <td>{view.outcomes[gi] ? "●" : "×"}</td>
+                    <td className="vote-col">
+                      {vote ? vote.hangedSeat === null ? "なし" : <>🗳 {seatLabel(vote.hangedSeat)}</> : ""}
                     </td>
-                  ))}
-                  <td>{view.outcomes[gi] ? "●" : "×"}</td>
-                </tr>
-              ))}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

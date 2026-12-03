@@ -18,6 +18,7 @@ function summary(money: number[], over: Partial<MatchSummary> = {}): MatchSummar
     bonusTotalYen: 0,
     remainderYen: 0,
     games: [],
+    votes: [],
     ...over,
   };
 }
