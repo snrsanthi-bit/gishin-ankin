@@ -103,5 +103,21 @@ export function useAuth() {
     await refresh();
   }, [refresh]);
 
-  return { state, error, refresh, loginDev, logout, startNewLife };
+  /** 通販で持ち物を買う。買えなければ理由を返す（買えたら人生の状態を読み直す） */
+  const buyItem = useCallback(
+    async (item: string): Promise<string | null> => {
+      try {
+        const r = await postJson("/api/items", { item });
+        if (r.status !== 200) return errorOf(r.body, "買えませんでした");
+        const life = (r.body as { life?: LifeView }).life;
+        if (life) setState((s) => (s.kind === "in" ? { ...s, life } : s));
+        return null;
+      } catch {
+        return "サーバーにつながりません";
+      }
+    },
+    [],
+  );
+
+  return { state, error, refresh, loginDev, logout, startNewLife, buyItem };
 }
