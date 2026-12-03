@@ -23,6 +23,8 @@ export type MatchState = {
   bonusTotalYen: number;
   /** 切り捨てた端数の積立（円）。次回参加費の割引に使う */
   remainderYen: number;
+  /** 誰も出資しなかったときの罰がたまったプール（円）。試合が終わって残った分は運営に入る */
+  poolYen: number;
   draw: boolean;
   finished: boolean;
 };
@@ -48,6 +50,8 @@ export type SeatResult = {
   bonusYen: number;
   /** 誰も出資しなかったときに払った罰（円。表示用）。罰を入れる前の記録にはない */
   penaltyYen?: number;
+  /** プールから受け取った額（円。表示用）。プールを入れる前の記録にはない */
+  poolYen?: number;
   moneyBefore: number;
   moneyAfter: number;
 };
@@ -67,6 +71,7 @@ export function newMatch(config: RulesConfig, players = 4): MatchState {
     streak: 0,
     bonusTotalYen: 0,
     remainderYen: 0,
+    poolYen: 0,
     draw: false,
     finished: false,
   };
@@ -81,7 +86,8 @@ function splitYen(yen: number): [man: number, remainderYen: number] {
 /**
  * 1ゲームを解決する。state は変更せず、新しい state と結果を返す。
  * 分け方（決定事項3章、2026-12-04 変更。n は参加中＝棄権していない人数、k は出資した人数）：
- * - k = 0：誰も出資しなかった。全員が所持金の idlePenaltyBp を払う（運営へ）
+ * - k = 0：誰も出資しなかった。全員が所持金の idlePenaltyBp を払い、プールに入る
+ * - k ≥ 1 でプールがあれば、出資した人へ出資比率で配る（1人あたり自分の出資額まで。残りは持ち越し）
  * - k ≤ n/2：出資した額はそのまま本人に戻り、ボーナス（単独 β、それ以外 α）が付く。0円の人には何も入らない
  * - k > n/2：出資総額 S を山分けする。0円の人の取り分は出資した人の freeRiderShareBp 倍。
  *   ボーナスは α（全員が全額出資なら α＋γ）
@@ -134,6 +140,8 @@ export function resolveGame(
   // 山分けの重み：出資した人は BP、0円の人は freeRiderShareBp
   const weightOf = (c: number) => (c > 0 ? BP : config.freeRiderShareBp);
   const totalWeight = contributions.reduce((a, c, i) => a + (active[i] ? weightOf(c) : 0), 0);
+  let poolYen = state.poolYen;
+  const poolOf = (c: number) => (total > 0 ? Math.min(c * YEN_PER_MAN, Math.floor((state.poolYen * c) / total)) : 0);
 
   let remainderYen = state.remainderYen;
   const seatResults: (SeatResult | null)[] = [];
@@ -153,12 +161,14 @@ export function resolveGame(
       distributionYen = Math.floor((total * YEN_PER_MAN * weightOf(c)) / totalWeight);
     }
     const bonusYen = (c * rateBp * YEN_PER_MAN) / BP; // c は万円、rateBp/BP を掛けて円に
-    const yen = (s.money - c) * YEN_PER_MAN + distributionYen + bonusYen - penaltyYen;
+    const fromPool = poolOf(c);
+    poolYen += penaltyYen - fromPool;
+    const yen = (s.money - c) * YEN_PER_MAN + distributionYen + bonusYen + fromPool - penaltyYen;
     const [money, rem] = splitYen(yen);
     remainderYen += rem;
     const absent = inputs[i] === null || inputs[i] === undefined;
     const absentStreak = absent ? s.absentStreak + 1 : 0;
-    seatResults.push({ contribution: c, distributionYen, bonusYen, penaltyYen, moneyBefore: s.money, moneyAfter: money });
+    seatResults.push({ contribution: c, distributionYen, bonusYen, penaltyYen, poolYen: fromPool, moneyBefore: s.money, moneyAfter: money });
     return { money, absentStreak, forfeited: absentStreak >= config.absentForfeitGames };
   });
 
@@ -183,7 +193,7 @@ export function resolveGame(
   const finished = draw || gamesPlayed >= config.gamesPerMatch || seats.every((s) => s.forfeited);
 
   return {
-    state: { seats, gamesPlayed, streak, bonusTotalYen, remainderYen, draw, finished },
+    state: { seats, gamesPlayed, streak, bonusTotalYen, remainderYen, poolYen, draw, finished },
     result: { kind, totalContribution: total, seats: seatResults, streakAfter: streak, draw },
   };
 }

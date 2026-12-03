@@ -1178,3 +1178,13 @@ input.invalid {
   margin-left: 6px;
   color: var(--bad);
 }
+
+/* 誰も出資しなかったときの罰がたまったプール */
+.pool {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}

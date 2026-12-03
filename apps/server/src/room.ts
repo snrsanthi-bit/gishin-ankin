@@ -99,6 +99,8 @@ export type LastGameView = {
   bonusYen: number;
   /** 誰も出資しなかったときに払った罰（円） */
   penaltyYen: number;
+  /** プールから受け取った額（円） */
+  poolYen: number;
   moneyAfter: number;
   streakAfter: number;
 };
@@ -138,6 +140,8 @@ export type RoomView =
       thinkMs: number;
       streak: number;
       drawStreak: number;
+      /** 誰も出資しなかったときの罰がたまったプール（円）。次に出資した人へ配られる。全員に見える */
+      poolYen: number;
       /** 出資の締め切り（ミリ秒）。終了後は null */
       deadline: number | null;
       /** 自分が1位か（同率を含む） */
@@ -515,6 +519,7 @@ export class Room {
       thinkMs: this.config.thinkMs,
       streak: match.streak,
       drawStreak: this.config.rules.drawStreak,
+      poolYen: match.poolYen,
       deadline: this.deadline,
       isTop: !mySeat?.forfeited && money >= Math.max(...activeMoney),
       seats: this.players.map((p) => ({
@@ -532,6 +537,7 @@ export class Room {
               distributionYen: lastMine.distributionYen,
               bonusYen: lastMine.bonusYen,
               penaltyYen: lastMine.penaltyYen ?? 0,
+              poolYen: lastMine.poolYen ?? 0,
               moneyAfter: lastMine.moneyAfter,
               streakAfter: lastResult.streakAfter,
             }

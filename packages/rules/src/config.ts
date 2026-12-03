@@ -22,7 +22,10 @@ export type RulesConfig = {
   betaBp: number;
   /** 過半数が出資したときの、0円の人の分配の重み（bp。出資した人を 10000 とする） */
   freeRiderShareBp: number;
-  /** 誰も出資しなかったときの罰（各自の所持金に対する割合、bp）。運営に入る */
+  /**
+   * 誰も出資しなかったときの罰（各自の所持金に対する割合、bp）。プールに入り、次に出資した人へ配る
+   * （1人が受け取れるのは自分の出資額まで。試合が終わって残った分は運営に入る）
+   */
   idlePenaltyBp: number;
   /** Drawに必要な連続回数 */
   drawStreak: number;

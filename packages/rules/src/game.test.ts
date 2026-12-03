@@ -99,8 +99,10 @@ test("3ゲーム続けて不在で棄権。以降は残った人数で分配す�
   assert.equal(result.seats[3], null);
   assert.equal(state.seats[3]?.money, before, "棄権した席の所持金は動かない");
   assert.equal(result.kind, "normal");
-  // 残り3人で分配：S = 240 → 80ずつ。出資者：85 − 80 + 80 + 4 = 89
-  assert.deepEqual(state.seats.slice(0, 3).map((x) => x.money), [89, 89, 89]);
+  // 残り3人で分配：S = 240 → 80ずつ。出資者：85 − 80 + 80 + 4 = 89。
+  // さらに3回分の罰がたまったプール（20＋19＋18 ＝ 57万）を出資比率で受け取る（19万ずつ）→ 108
+  assert.deepEqual(state.seats.slice(0, 3).map((x) => x.money), [108, 108, 108]);
+  assert.equal(state.poolYen, 0);
 });
 
 test("棄権者がいても、残った全員の全額出資で全員協力・Drawになる", () => {
@@ -134,4 +136,26 @@ test("チュートリアルの台本（γ=0.15）：裏切り・仕返しを挟�
   assert.deepEqual(mine.slice(0, 4), [120, 108, 163, 160]);
   assert.equal(s.draw, true);
   assert.equal(mine.at(-1), 316);
+});
+
+test("誰も出資しなかった罰はプールにたまり、次に出資した人へ出資額まで配られる", () => {
+  let s = newMatch(cfg);
+  s = resolveGame(cfg, s, [0, 0, 0, 0]).state;
+  assert.equal(s.poolYen, 4 * 50_000, "5万ずつ、4人で20万");
+  // 1人だけ10万出す：返金10＋β2.5＋プールから10（自分の出資額まで）。残りの10万は持ち越し
+  const r = resolveGame(cfg, s, [10, 0, 0, 0]);
+  assert.equal(r.result.seats[0]?.poolYen, 100_000);
+  assert.deepEqual(r.state.seats.map((x) => x.money), [95 + 2 + 10, 95, 95, 95]); // 95−10+10+2.5+10 ＝ 107.5 → 107
+  assert.equal(r.state.poolYen, 100_000);
+  // 次に2人が出せば、出資比率で残りを分ける
+  const r2 = resolveGame(cfg, r.state, [30, 10, 0, 0]);
+  assert.deepEqual(r2.result.seats.map((x) => x?.poolYen), [75_000, 25_000, 0, 0]);
+  assert.equal(r2.state.poolYen, 0);
+});
+
+test("プールの受け取りはボーナス総額（次の参加費の上乗せ分）に入らない", () => {
+  let s = newMatch(cfg);
+  s = resolveGame(cfg, s, [0, 0, 0, 0]).state;
+  const { state } = resolveGame(cfg, s, [10, 0, 0, 0]);
+  assert.equal(state.bonusTotalYen, 25_000, "単独の β（10万 × 0.25）だけ");
 });
