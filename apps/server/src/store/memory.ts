@@ -17,6 +17,7 @@ import {
   type SeatSettlement,
   type Session,
   type Store,
+  type LifeItem,
   type Tx,
 } from "./types.ts";
 
@@ -29,6 +30,7 @@ type State = {
   chat: ChatRecord[];
   chatSeq: number;
   holds: Map<string, ChatHold>;
+  items: LifeItem[];
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -44,6 +46,7 @@ function emptyState(): State {
     chat: [],
     chatSeq: 0,
     holds: new Map(),
+    items: [],
   };
 }
 
@@ -136,6 +139,22 @@ class MemoryTx implements Tx {
     if (this.s.lives.has(life.id)) throw new StoreConflictError("lives_pkey");
     this.checkLife(life);
     this.s.lives.set(life.id, copy(life));
+  }
+
+  async addLifeItem(item: LifeItem): Promise<void> {
+    if (!this.s.lives.has(item.lifeId)) throw new StoreConflictError("life_items_life_id_fkey");
+    if (this.s.items.some((i) => i.lifeId === item.lifeId && i.item === item.item)) {
+      throw new StoreConflictError("life_items_pkey");
+    }
+    if (item.price < 0) throw new StoreConflictError("life_items_price_check");
+    this.s.items.push(copy(item));
+  }
+
+  async listLifeItems(lifeId: string): Promise<LifeItem[]> {
+    return this.s.items
+      .filter((i) => i.lifeId === lifeId)
+      .sort((a, b) => a.boughtAt.getTime() - b.boughtAt.getTime())
+      .map(copy);
   }
 
   async getLife(id: string): Promise<Life | null> {

@@ -56,7 +56,7 @@ export const PHOTO_ROOM = {
     {
       id: "pc",
       label: "パソコン：通販",
-      soon: true,
+      soon: false,
       points: "1005,380 1155,410 1150,470 1125,540 1075,552 895,505 905,492 990,470",
       telop: [1075, 368],
     },
@@ -88,7 +88,7 @@ export const PLACEHOLDER_ROOM = {
     {
       id: "pc",
       label: "パソコン：通販",
-      soon: true,
+      soon: false,
       points: "690,418 870,418 870,560 940,560 940,690 640,690 640,560 690,560",
       telop: [780, 400],
     },
@@ -97,12 +97,12 @@ export const PLACEHOLDER_ROOM = {
 };
 
 /**
- * 持っている物。チュートリアルと通販ができるまでは、鏡だけを最初から持っている扱い（決定事項6-1）。
+ * 部屋に置く物：人生が持っている物（通販で買った物）。
  * 開発中は URL に ?room=all を付けると、全部の物を並べて見られる
  */
-export function ownedItems(search: string): Set<ItemId> {
+export function ownedItems(search: string, items: readonly string[]): Set<ItemId> {
   if (new URLSearchParams(search).get("room") === "all") {
     return new Set(PHOTO_ROOM.items.map(([id]) => id));
   }
-  return new Set<ItemId>(["mirror"]);
+  return new Set(items as ItemId[]);
 }

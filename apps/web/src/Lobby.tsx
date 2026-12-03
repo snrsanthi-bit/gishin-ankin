@@ -28,13 +28,24 @@ export function Lobby(props: {
   onCancel: () => void;
   onPractice: () => void;
   onLogout: () => void;
+  /** 通販で買う。買えなければ理由を返す */
+  onBuy: (item: string) => Promise<string | null>;
 }) {
   const { life } = props;
   const searching = props.status !== "idle";
   const sky = life ? skyStage(life.debt, life.borrowingCap) : 0;
+  const [shopOpen, setShopOpen] = useState(false);
   return (
     <main className="room-viewport">
-      <Room sky={sky} onDoor={searching ? undefined : props.onStart} />
+      <Room
+        sky={sky}
+        items={life?.items ?? []}
+        onDoor={searching ? undefined : props.onStart}
+        onOpen={(id) => {
+          if (id === "pc") setShopOpen(true);
+        }}
+      />
+      {shopOpen && life && <Shop life={life} onBuy={props.onBuy} onClose={() => setShopOpen(false)} />}
       <TopHud me={props.me} life={life} onLogout={props.onLogout} />
       <JoinBar
         life={life}
@@ -235,11 +246,22 @@ function useImageReady(src: string): boolean {
  * 画面いっぱいに切り抜く（中央基準）ので、画面の形が変わっても当たり判定とテロップは家具からずれない。
  * 画像（public/room/）があれば重ねて出し、なければコードで描いた仮の絵にする
  */
-function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined }) {
+function Room({
+  sky,
+  items,
+  onDoor,
+  onOpen,
+}: {
+  sky: SkyStage;
+  items: readonly string[];
+  onDoor: (() => void) | undefined;
+  /** 扉以外の家具を開く */
+  onOpen: (id: SpotId) => void;
+}) {
   const [armed, setArmed] = useState<SpotId | null>(null);
   const lastPointer = useRef<string>("mouse");
   const photo = useImageReady(PHOTO_ROOM.base);
-  const owned = ownedItems(typeof location === "undefined" ? "" : location.search);
+  const owned = ownedItems(typeof location === "undefined" ? "" : location.search, items);
   const art = photo ? PHOTO_ROOM : PLACEHOLDER_ROOM;
   const night = sky >= 2;
   // テロップは画面の大きさに関係なく同じ大きさにし、上の表示と重ならない高さに下げる
@@ -262,7 +284,9 @@ function Room({ sky, onDoor }: { sky: SkyStage; onDoor: (() => void) | undefined
       return;
     }
     setArmed(spot.soon ? spot.id : null);
-    if (!spot.soon && spot.id === "door") onDoor?.();
+    if (spot.soon) return;
+    if (spot.id === "door") onDoor?.();
+    else onOpen(spot.id);
   };
 
   return (
@@ -473,6 +497,73 @@ export function SettlementPanel({ settlement }: { settlement: SettlementView | n
         </dd>
       </dl>
       {s.lifeEnded && <p className="life-ended-note">次の参加費を払えません。人生が終わりました</p>}
+    </div>
+  );
+}
+
+/**
+ * パソコン：通販（決定事項6-1）。値段は決まっていて、現金でだけ買える。
+ * 持ち物は売れず、担保にもならない「持っているだけの物」。人生が終わると差し押さえられる
+ */
+function Shop({ life, onBuy, onClose }: { life: LifeView; onBuy: (item: string) => Promise<string | null>; onClose: () => void }) {
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const buy = async (id: string) => {
+    setBusy(true);
+    setError(await onBuy(id));
+    setBusy(false);
+    setConfirming(null);
+  };
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="shop" role="dialog" aria-label="通販" onClick={(e) => e.stopPropagation()}>
+        <header className="shop-head">
+          <span className="shop-title">通販</span>
+          <span className="shop-cash">現金 {life.cash}万</span>
+          <button className="small" onClick={onClose} aria-label="閉じる">
+            ✕
+          </button>
+        </header>
+        <ul className="shop-list">
+          {life.shop.map((d) => {
+            const short = life.cash < d.price;
+            return (
+              <li key={d.id} className={d.owned ? "owned" : ""}>
+                <span className="shop-name">{d.name}</span>
+                <span className="shop-note">{d.note}</span>
+                <span className="shop-price">{d.price}万</span>
+                {d.owned ? (
+                  <span className="shop-owned">持っている</span>
+                ) : confirming === d.id ? (
+                  <span className="shop-confirm">
+                    <button className="primary small" disabled={busy} onClick={() => void buy(d.id)}>
+                      買う（残り {life.cash - d.price}万）
+                    </button>
+                    <button className="small" disabled={busy} onClick={() => setConfirming(null)}>
+                      やめる
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    className="small"
+                    disabled={short || busy}
+                    title={short ? "現金が足りません（借りて買うことはできません）" : undefined}
+                    onClick={() => {
+                      setError(null);
+                      setConfirming(d.id);
+                    }}
+                  >
+                    買う
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {error && <p className="shop-error">{error}</p>}
+        <p className="shop-foot">買った物は部屋に置かれます。売ることはできず、人生が終わると差し押さえられます。</p>
+      </div>
     </div>
   );
 }

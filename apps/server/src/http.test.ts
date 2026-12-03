@@ -233,6 +233,15 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
     assert.equal(started.status, 200);
     assert.equal(((await started.json()) as { life: { cash: number } }).life.cash, 300);
     assert.equal((await postJson(`${base}/api/lives`, {})).status, 401);
+
+    // 通販：買えたら新しい人生の状態が返る。買えなければ 409 と理由
+    const bought = await postJson(`${base}/api/items`, { item: "chair" }, cookie);
+    assert.equal(bought.status, 200);
+    const body = (await bought.json()) as { life: { cash: number; items: string[] } };
+    assert.deepEqual([body.life.cash, body.life.items], [240, ["mirror", "chair"]]);
+    const twice = await postJson(`${base}/api/items`, { item: "chair" }, cookie);
+    assert.equal(twice.status, 409);
+    assert.equal((await postJson(`${base}/api/items`, { item: "chair" })).status, 401);
   } finally {
     server.close();
   }

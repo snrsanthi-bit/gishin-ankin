@@ -11,6 +11,7 @@ import { enterMatch, isInDanger, nextFeeOf, settleMatch, type RulesConfig } from
 import type { MatchSummary } from "../room.ts";
 import type { Life, MatchKind, Tx, Store } from "../store/types.ts";
 import type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
+import { ITEM_CATALOG, STARTER_ITEMS, isItemId, itemDef, type ItemId } from "./items.ts";
 
 export type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
 
@@ -38,7 +39,9 @@ export class LifeService {
     this.newId = options.newId ?? randomUUID;
   }
 
-  view(life: Life): LifeView {
+  /** items：その人生が持っている物（listLifeItems の結果） */
+  view(life: Life, items: readonly { item: string }[] = []): LifeView {
+    const owned = items.map((i) => i.item).filter(isItemId);
     return {
       status: life.status,
       cash: life.cash,
@@ -50,7 +53,50 @@ export class LifeService {
       borrowNext: Math.max(0, life.nextFee - life.cash),
       matchesPlayed: life.matchesPlayed,
       inMatch: life.currentMatchId !== null,
+      items: owned,
+      shop: ITEM_CATALOG.map((d) => ({ ...d, owned: owned.includes(d.id) })),
     };
+  }
+
+  /** 画面に出す今の人生（持ち物を含む）。まだ一度も人生がなければ、最初の人生を作る */
+  async currentView(accountId: string, now: Date): Promise<LifeView> {
+    return this.store.tx(async (tx) => {
+      const life = (await tx.findLatestLife(accountId)) ?? (await this.createLife(tx, accountId, now));
+      return this.view(life, await tx.listLifeItems(life.id));
+    });
+  }
+
+  /** 新しい人生を始めて、画面に出す形で返す */
+  async startNewLifeView(accountId: string, now: Date): Promise<LifeView> {
+    const life = await this.startNewLife(accountId, now);
+    return this.store.tx(async (tx) => this.view(life, await tx.listLifeItems(life.id)));
+  }
+
+  /**
+   * 通販で持ち物を買う（決定事項6-1）。現金でだけ買える（借りて買うことはできない）。
+   * 試合中は買えない。買ったあとに次の参加費を払えなくなる買い物はできない（鉱石の売却と同じ考え方。決定事項5-3）
+   */
+  async buyItem(accountId: string, item: unknown, now: Date): Promise<{ ok: true; life: LifeView } | { ok: false; error: string }> {
+    if (!isItemId(item)) return { ok: false, error: "その物は売っていません" };
+    const def = itemDef(item);
+    return this.store.tx(async (tx) => {
+      const alive = await tx.findAliveLife(accountId);
+      if (!alive) return { ok: false as const, error: "人生が終わっています" };
+      const [life] = await tx.lockLives([alive.id]);
+      if (!life || life.status !== "alive") return { ok: false as const, error: "人生が終わっています" };
+      if (life.currentMatchId !== null) return { ok: false as const, error: "試合中は買えません" };
+      const items = await tx.listLifeItems(life.id);
+      if (items.some((i) => i.item === item)) return { ok: false as const, error: `${def.name}はもう持っています` };
+      if (life.cash < def.price) return { ok: false as const, error: "現金が足りません（借りて買うことはできません）" };
+      const after: Life = { ...life, cash: life.cash - def.price };
+      if (entryError(this.rules, after) !== null) {
+        return { ok: false as const, error: "買うと次の参加費を払えなくなります" };
+      }
+      await tx.updateLife(after);
+      const bought = { lifeId: life.id, item, price: def.price, boughtAt: now };
+      await tx.addLifeItem(bought);
+      return { ok: true as const, life: this.view(after, [...items, bought]) };
+    });
   }
 
   /** いちばん新しい人生。まだ一度も人生がなければ、最初の人生を作る */
@@ -84,6 +130,7 @@ export class LifeService {
       endedAt: null,
     };
     await tx.createLife(life);
+    for (const item of STARTER_ITEMS) await tx.addLifeItem({ lifeId: life.id, item, price: 0, boughtAt: now });
     return life;
   }
 
