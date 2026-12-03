@@ -30,7 +30,9 @@ export type ClientMessage =
   /** 本番の待ち行列から出る（練習していれば、練習だけ続く） */
   | { type: "leaveQueue" }
   /** 練習試合を棄権する（本番では使えない） */
-  | { type: "forfeit" };
+  | { type: "forfeit" }
+  /** 本番の誘いへの返事 */
+  | { type: "invite"; accept: boolean };
 
 /** 本番の待ち行列での状態（本人にだけ送る） */
 export type QueueView = {
@@ -45,6 +47,8 @@ export type QueueView = {
    * available：待ち続けを選んだあと（練習試合のボタンだけ出す）
    */
   practiceOffer: "none" | "ask" | "available";
+  /** 4人そろって、練習中の人の返事を待っている（自分が誘われている場合も含む） */
+  inviting: boolean;
 };
 
 /** サーバー → ブラウザ */
@@ -62,6 +66,16 @@ export type ServerMessage =
   | { type: "settlement"; settlement: SettlementView }
   /** 本番の待ち行列での状態が変わった */
   | { type: "queue"; queue: QueueView }
+  /**
+   * 本番の誘い（練習中の人にだけ）。「4人そろいました。本番の試合をしませんか？」。
+   * 参加費・借入の額は、画面が持っている人生のお金の状態（LifeView）から出す
+   */
+  | { type: "invite"; deadline: number }
+  /**
+   * 誘いの結果。started：本番が始まる／returned：誰かが断った（時間切れを含む）ので、待ち行列に戻った／
+   * removed：自分が断った（時間切れを含む）ので、待ち行列から外れた（練習は続く）
+   */
+  | { type: "inviteClosed"; result: "started" | "returned" | "removed" }
   /** 部屋から外された（試合を始められなかったなど）。タイトルに戻る */
   | { type: "left" }
   | { type: "error"; message: string };
@@ -99,6 +113,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "leaveQueue" };
     case "forfeit":
       return { type: "forfeit" };
+    case "invite":
+      return typeof m["accept"] === "boolean" ? { type: "invite", accept: m["accept"] } : null;
     default:
       return null;
   }
