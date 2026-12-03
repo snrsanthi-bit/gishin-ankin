@@ -25,8 +25,6 @@ export type ClientMessage =
   | { type: "next" }
   /** 練習試合で遊ぶ（本番の待ち行列には並んだまま） */
   | { type: "practice" }
-  /** 待ち続ける（60秒たったときの選択への返事） */
-  | { type: "keepWaiting" }
   /** 本番の待ち行列から出る（練習していれば、練習だけ続く） */
   | { type: "leaveQueue" }
   /** 練習試合を棄権する（本番では使えない） */
@@ -42,11 +40,8 @@ export type QueueView = {
   since: number | null;
   /** 練習試合をしているか */
   practicing: boolean;
-  /**
-   * 練習試合の誘い。none：まだ（または練習中）／ask：「練習試合で遊ぶ／待ち続ける」を聞く／
-   * available：待ち続けを選んだあと（練習試合のボタンだけ出す）
-   */
-  practiceOffer: "none" | "ask" | "available";
+  /** 練習試合で遊べるか（待ち行列に並んでいて、まだ練習していない。誘いの返事待ちの間は除く） */
+  canPractice: boolean;
   /** 4人そろって、練習中の人の返事を待っている（自分が誘われている場合も含む） */
   inviting: boolean;
 };
@@ -107,8 +102,6 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "next" };
     case "practice":
       return { type: "practice" };
-    case "keepWaiting":
-      return { type: "keepWaiting" };
     case "leaveQueue":
       return { type: "leaveQueue" };
     case "forfeit":

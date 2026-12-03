@@ -102,7 +102,6 @@ export function App() {
           onStart={g.start}
           onCancel={toLobby}
           onPractice={() => g.send({ type: "practice" })}
-          onKeepWaiting={() => g.send({ type: "keepWaiting" })}
           onLogout={() => void auth.logout()}
         />
         {inviteDialog}
