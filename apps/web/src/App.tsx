@@ -280,8 +280,8 @@ function Table(props: {
           )}
           {view.phase === "playing" && view.stage === "revealing" && <Tallying />}
         </div>
-        <VoteBar view={view} send={send} />
         <Chat messages={props.chat} mySeat={view.you.seat} onSend={props.sendChat} />
+        <VoteBar view={view} send={send} />
       </section>
 
       <section className="area-me">
@@ -305,7 +305,10 @@ function HangedTag() {
 
 /**
  * 投票（決定事項3-3）：投票権が残っていれば「投票を提案」。2人が賛成したら投票が始まり、席の「吊る」で票を入れる。
- * 誰が賛成したか・誰が誰に入れたかは出さない
+ * 誰が賛成したか・誰が誰に入れたかは出さない。
+ * チャットを読んでいる目線で気づけるよう、チャット欄のすぐ下（入力の上）に置く。
+ * 自分の判断が要るとき（誰かが提案した・投票が始まってまだ入れていない・結果が出た）は光らせる。
+ * チャット欄には人間の言葉だけを流す（UI規則）ので、お知らせをチャットには混ぜない
  */
 function VoteBar({ view, send }: { view: MatchView; send: Send }) {
   if (view.phase !== "playing" || view.you.forfeited) return null;
@@ -316,17 +319,19 @@ function VoteBar({ view, send }: { view: MatchView; send: Send }) {
         {v.last.hangedSeat === null ? "投票：誰も吊られなかった" : <>投票：<SeatMark seat={v.last.hangedSeat} /> が吊られた</>}
       </span>
     ) : null;
-  if (view.stage !== "accepting") return result ? <div className="vote-bar">{result}</div> : null;
+  if (view.stage !== "accepting") return result ? <div className="vote-bar alert">{result}</div> : null;
   if (v.open) {
     return (
-      <div className="vote-bar open" title="2票以上集まった席が吊られる（同数なら誰も吊られない）。票は締め切りまで変えられる">
+      <div className={`vote-bar open ${v.myBallot === null ? "alert" : ""}`} title="2票以上集まった席が吊られる（同数なら誰も吊られない）。票は締め切りまで変えられる">
         🗳 投票中：吊る席を選んでください{v.myBallot !== null && <>（<SeatMark seat={v.myBallot} /> に投票済み）</>}
       </div>
     );
   }
+  const othersProposed = v.proposals > 0 && !v.myProposal;
   return (
-    <div className="vote-bar">
+    <div className={`vote-bar ${othersProposed || result ? "alert" : ""}`}>
       {result}
+      {othersProposed && <span className="vote-call">誰かが投票を提案しています</span>}
       {v.right ? (
         <button
           className={`small ${v.myProposal ? "on" : ""}`}
