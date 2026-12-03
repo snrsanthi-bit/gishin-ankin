@@ -56,7 +56,8 @@ describe("LifeService", () => {
     assert.equal(life.debt, 0);
     assert.equal(life.nextFee, 100);
     assert.equal((await lives.currentLife("a", T0)).id, life.id);
-    assert.deepEqual(lives.view(life), {
+    const { shop, ...view } = await lives.currentView("a", T0);
+    assert.deepEqual(view, {
       status: "alive",
       cash: 300,
       debt: 0,
@@ -67,6 +68,58 @@ describe("LifeService", () => {
       borrowNext: 0,
       matchesPlayed: 0,
       inMatch: false,
+      items: ["mirror"],
+    });
+    assert.deepEqual(
+      shop.map((s) => [s.id, s.owned]),
+      [
+        ["mirror", true],
+        ["ledger", false],
+        ["chair", false],
+        ["cat", false],
+      ],
+    );
+  });
+
+  describe("持ち物（通販）", () => {
+    test("現金で買うと、所持金が減って部屋に置かれる。同じ物は2つ買えない", async () => {
+      const r = await lives.buyItem("a", "cat", T0);
+      assert.ok(r.ok);
+      assert.equal(r.life.cash, 150);
+      assert.deepEqual(r.life.items, ["mirror", "cat"]);
+      assert.equal((await lifeOf("a")).cash, 150);
+      const again = await lives.buyItem("a", "cat", T0);
+      assert.deepEqual(again, { ok: false, error: "猫はもう持っています" });
+    });
+
+    test("売っていない物は買えない", async () => {
+      assert.equal((await lives.buyItem("a", "ore-gold", T0)).ok, false);
+    });
+
+    test("借りて買うことはできない", async () => {
+      await setMoney("a", { cash: 100 });
+      assert.deepEqual(await lives.buyItem("a", "cat", T0), { ok: false, error: "現金が足りません（借りて買うことはできません）" });
+    });
+
+    test("買うと次の参加費を払えなくなる買い物はできない", async () => {
+      // 借金280、次の参加費100、現金150：猫を買うと現金0で、参加費をまるごと借りることになり 280+100 > 300
+      await setMoney("a", { cash: 150, debt: 280 });
+      assert.deepEqual(await lives.buyItem("a", "cat", T0), { ok: false, error: "買うと次の参加費を払えなくなります" });
+      // 手帳（10万）なら、現金140で 280+0 ≦ 300
+      assert.ok((await lives.buyItem("a", "ledger", T0)).ok);
+    });
+
+    test("試合中は買えない", async () => {
+      await lives.startMatch("m1", "real", seatsOf(), T0);
+      assert.deepEqual(await lives.buyItem("a", "ledger", T0), { ok: false, error: "試合中は買えません" });
+    });
+
+    test("新しい人生は、前の人生の持ち物を持っていない（鏡だけ）", async () => {
+      await lives.buyItem("a", "cat", T0);
+      const life = await lifeOf("a");
+      await store.tx((tx) => tx.updateLife({ ...life, status: "ended", endedAt: T0 }));
+      const next = await lives.startNewLifeView("a", T0);
+      assert.deepEqual(next.items, ["mirror"]);
     });
   });
 

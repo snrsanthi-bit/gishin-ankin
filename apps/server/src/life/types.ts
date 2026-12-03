@@ -2,6 +2,7 @@
  * 人生のお金について、画面とやり取りする形。
  * 画面（ブラウザ）もこの型を読むので、Node.js の機能を使うファイルを import しない
  */
+import type { ItemDef, ItemId } from "./items.ts";
 
 /** 画面に出す、人生のお金の状態 */
 export type LifeView = {
@@ -18,6 +19,10 @@ export type LifeView = {
   borrowNext: number;
   matchesPlayed: number;
   inMatch: boolean;
+  /** 持っている物（決定事項6-1） */
+  items: ItemId[];
+  /** 通販の品ぞろえ。持っている物は owned */
+  shop: (ItemDef & { owned: boolean })[];
 };
 
 /** 試合後の処理の結果（本人にだけ送る） */

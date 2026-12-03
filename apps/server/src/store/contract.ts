@@ -150,6 +150,32 @@ export function storeContract(name: string, factory: StoreFactory): void {
         assert.deepEqual(alive, { ...life(1), cash: 120, debt: 30, interestAccYen: 5000, matchesPlayed: 1 });
       });
 
+      test("持ち物：人生ごとに持ち、同じ物は2つ持てない。買った順に読める", async () => {
+        await seed(2);
+        const t = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s));
+        await store.tx(async (tx) => {
+          await tx.addLifeItem({ lifeId: "life-1", item: "mirror", price: 0, boughtAt: t(1) });
+          await tx.addLifeItem({ lifeId: "life-1", item: "cat", price: 150, boughtAt: t(2) });
+          await tx.addLifeItem({ lifeId: "life-2", item: "ledger", price: 10, boughtAt: t(3) });
+        });
+        const items = await store.tx((tx) => tx.listLifeItems("life-1"));
+        assert.deepEqual(
+          items.map((i) => [i.item, i.price]),
+          [
+            ["mirror", 0],
+            ["cat", 150],
+          ],
+        );
+        await assert.rejects(
+          store.tx((tx) => tx.addLifeItem({ lifeId: "life-1", item: "cat", price: 150, boughtAt: t(4) })),
+          conflict,
+        );
+        await assert.rejects(
+          store.tx((tx) => tx.addLifeItem({ lifeId: "nobody", item: "cat", price: 150, boughtAt: t(4) })),
+          conflict,
+        );
+      });
+
       test("生存中の人生は、1アカウントにつき1つだけ", async () => {
         await seed(1);
         await assert.rejects(

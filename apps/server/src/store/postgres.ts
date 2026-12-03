@@ -9,6 +9,7 @@ import {
   type ChatHold,
   type ChatRecord,
   type Life,
+  type LifeItem,
   type Match,
   type MatchClose,
   type MatchKind,
@@ -69,7 +70,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE chat_holds, chat_messages, match_seats, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE chat_holds, chat_messages, match_seats, life_items, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -321,6 +322,23 @@ class PostgresTx implements Tx {
         l.endedAt,
       ],
     );
+  }
+
+  async addLifeItem(i: LifeItem): Promise<void> {
+    await this.query("INSERT INTO life_items (life_id, item, price, bought_at) VALUES ($1, $2, $3, $4)", [
+      i.lifeId,
+      i.item,
+      i.price,
+      i.boughtAt,
+    ]);
+  }
+
+  async listLifeItems(lifeId: string): Promise<LifeItem[]> {
+    const r = await this.query<{ life_id: string; item: string; price: number; bought_at: Date }>(
+      "SELECT * FROM life_items WHERE life_id = $1 ORDER BY bought_at, item",
+      [lifeId],
+    );
+    return r.rows.map((row) => ({ lifeId: row.life_id, item: row.item, price: Number(row.price), boughtAt: row.bought_at }));
   }
 
   async getLife(id: string): Promise<Life | null> {

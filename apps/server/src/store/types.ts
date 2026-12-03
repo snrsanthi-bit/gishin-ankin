@@ -34,6 +34,15 @@ export type Life = LifeMoney & {
   endedAt: Date | null;
 };
 
+/** 持ち物（決定事項6-1）。人生ごとに持つ */
+export type LifeItem = {
+  lifeId: string;
+  item: string;
+  /** 払った額（万円）。最初から持っていた物は0 */
+  price: number;
+  boughtAt: Date;
+};
+
 export type MatchKind = "real" | "practice" | "tutorial";
 export type MatchStatus = "in_progress" | "finished" | "void";
 
@@ -153,6 +162,12 @@ export interface Tx {
    */
   lockLives(ids: readonly string[]): Promise<Life[]>;
   updateLife(life: Life): Promise<void>;
+
+  // 持ち物
+  /** 同じ人生が同じ物をすでに持っていれば StoreConflictError */
+  addLifeItem(item: LifeItem): Promise<void>;
+  /** 買った順 */
+  listLifeItems(lifeId: string): Promise<LifeItem[]>;
 
   // 試合
   /** 同じ id がすでにあれば StoreConflictError */
