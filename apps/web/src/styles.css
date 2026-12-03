@@ -1197,7 +1197,29 @@ input.invalid {
   gap: 8px;
   flex-wrap: wrap;
   font-size: 0.85rem;
-  margin: 4px 0;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+/* 自分の判断が要るとき：枠を光らせて、チャットを読んでいる目線でも気づけるようにする */
+.vote-bar.alert {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  animation: vote-pulse 1.6s ease-in-out infinite;
+}
+.vote-call {
+  color: var(--accent);
+  font-weight: 600;
+}
+@keyframes vote-pulse {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vote-bar.alert {
+    animation: none;
+  }
 }
 .vote-bar.open {
   color: var(--accent);

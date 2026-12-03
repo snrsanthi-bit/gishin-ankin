@@ -397,7 +397,7 @@ export class Room {
     return ok(undefined);
   }
 
-  /** 投票：吊る席を選ぶ（締め切りまで変えられる）。投票権がなくても票は入れられる。自分には入れられない */
+  /** 投票：吊る席を選ぶ（締め切りまで変えられる）。投票権がなくても票は入れられる。自分と、もう吊られた席には入れられない */
   castVote(id: string, targetSeat: number): Result {
     const player = this.players.find((p) => p.id === id && !p.bot);
     if (!player) return err("この部屋の参加者ではありません");
@@ -413,6 +413,7 @@ export class Room {
     if (targetSeat === player.seat) return err("自分には投票できません");
     const target = match.seats[targetSeat];
     if (!target || target.forfeited) return err("その席には投票できません");
+    if (target.hanged) return err("その席はもう吊られています");
     this.ballots.set(player.seat, targetSeat);
     return ok(undefined);
   }
@@ -450,7 +451,7 @@ export class Room {
       return;
     }
     if (this.ballots.has(player.seat)) return;
-    const others = match.seats.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== player.seat && !s.forfeited);
+    const others = match.seats.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== player.seat && !s.forfeited && !s.hanged);
     if (others.length === 0) return;
     const richest = others.reduce((a, b) => (b.s.money > a.s.money ? b : a));
     const pick = this.rng() < 0.7 ? richest : (others[Math.floor(this.rng() * others.length)] ?? richest);
