@@ -13,8 +13,8 @@
  * - 後から来た人は、次のゲームの受付が始まるときに、Botの席に入れ替わって座る
  */
 import {
-  BOT_KINDS,
   DEFAULT_CONFIG,
+  PRACTICE_BOT_KINDS,
   botViewOf,
   createBot,
   createRng,
@@ -97,6 +97,10 @@ export type LastGameView = {
   contribution: number;
   distributionYen: number;
   bonusYen: number;
+  /** 誰も出資しなかったときに払った罰（円） */
+  penaltyYen: number;
+  /** プールから受け取った額（円） */
+  poolYen: number;
   moneyAfter: number;
   streakAfter: number;
 };
@@ -136,6 +140,8 @@ export type RoomView =
       thinkMs: number;
       streak: number;
       drawStreak: number;
+      /** 誰も出資しなかったときの罰がたまったプール（円）。次に出資した人へ配られる。全員に見える */
+      poolYen: number;
       /** 出資の締め切り（ミリ秒）。終了後は null */
       deadline: number | null;
       /** 自分が1位か（同率を含む） */
@@ -278,7 +284,7 @@ export class Room {
 
   /** 性格は席に座るたびに選ぶ（前の試合の印象が当てにならないように） */
   private newBot(): Bot {
-    const kind = BOT_KINDS[Math.floor(this.rng() * BOT_KINDS.length)] ?? "allIn";
+    const kind = PRACTICE_BOT_KINDS[Math.floor(this.rng() * PRACTICE_BOT_KINDS.length)] ?? "reader";
     return createBot(kind, this.rng);
   }
 
@@ -513,6 +519,7 @@ export class Room {
       thinkMs: this.config.thinkMs,
       streak: match.streak,
       drawStreak: this.config.rules.drawStreak,
+      poolYen: match.poolYen,
       deadline: this.deadline,
       isTop: !mySeat?.forfeited && money >= Math.max(...activeMoney),
       seats: this.players.map((p) => ({
@@ -529,6 +536,8 @@ export class Room {
               contribution: lastMine.contribution,
               distributionYen: lastMine.distributionYen,
               bonusYen: lastMine.bonusYen,
+              penaltyYen: lastMine.penaltyYen ?? 0,
+              poolYen: lastMine.poolYen ?? 0,
               moneyAfter: lastMine.moneyAfter,
               streakAfter: lastResult.streakAfter,
             }

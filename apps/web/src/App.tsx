@@ -270,6 +270,11 @@ function Table(props: {
       <section className="area-center">
         <div className="center-head">
           <Lamps streak={view.streak} drawStreak={view.drawStreak} draw={view.finished?.draw ?? false} />
+          {view.poolYen > 0 && view.phase === "playing" && (
+            <span className="pool" title="誰も出資しなかったゲームの罰がたまったもの。次に出資した人へ、出資額まで配られます">
+              プール {man(view.poolYen)}
+            </span>
+          )}
           {view.phase === "playing" && view.stage === "accepting" && (
             <TimerRing deadline={view.deadline} thinkMs={view.thinkMs} now={now} />
           )}
@@ -512,9 +517,15 @@ function MyArea(props: { view: MatchView; send: Send; settlement: SettlementView
           <span className="money">{view.you.money}</span>
           <span className="unit">万</span>
         </div>
-        {l && (
-          <div className="last" title="前のゲーム：出資／分配／ボーナス">
+        {l && l.penaltyYen > 0 && (
+          <div className="last" title="前のゲーム：誰も出資しなかったので、所持金の一部を払った">
+            −{man(l.penaltyYen)}（誰も出資せず）
+          </div>
+        )}
+        {l && l.penaltyYen === 0 && (
+          <div className="last" title="前のゲーム：出資／分配／ボーナス（／プールから受け取った額）">
             −{l.contribution} ＋{man(l.distributionYen)} ＋{man(l.bonusYen)}
+            {l.poolYen > 0 && <> ＋プール{man(l.poolYen)}</>}
           </div>
         )}
       </div>
