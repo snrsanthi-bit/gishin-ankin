@@ -13,7 +13,7 @@ const seatsOf = (ids = ACCOUNTS) => ids.map((accountId, seat) => ({ seat, accoun
 /** 試合の結果のまとめ。money は席の順 */
 function summary(money: number[], over: Partial<MatchSummary> = {}): MatchSummary {
   return {
-    seats: money.map((m, seat) => ({ playerId: ACCOUNTS[seat] ?? "", seat, money: m })),
+    seats: money.map((m, seat) => ({ playerId: ACCOUNTS[seat] ?? "", seat, money: m, bot: false })),
     draw: false,
     bonusTotalYen: 0,
     remainderYen: 0,
