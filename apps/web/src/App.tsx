@@ -7,11 +7,11 @@
  * 動き・音・カットインはまだ入れていない（次の作業）
  */
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessage, ClientMessage, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
-import { useGame, type MoneyCheck, type Status } from "./useGame.ts";
+import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
+import { useGame, type Invite, type MoneyCheck, type Status } from "./useGame.ts";
 import { useAuth, type AuthOptions } from "./useAuth.ts";
 import { LifeEnded, Lobby, SettlementPanel } from "./Lobby.tsx";
-import { clockwise, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan } from "./format.ts";
+import { borrowFor, clockwise, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan } from "./format.ts";
 
 type MatchView = Extract<RoomView, { phase: "playing" | "finished" }>;
 type Send = (m: ClientMessage) => void;
@@ -65,6 +65,19 @@ export function App() {
     );
   }
   const life = auth.state.life;
+  // 本番の誘いは、どの画面の上にも出す
+  const inviteDialog =
+    g.invite && life ? <InviteDialog invite={g.invite} life={life} offset={g.offset} onAnswer={g.answerInvite} /> : null;
+  // 練習試合に途中参加を待っている間（次のゲームの受付が始まるまで）
+  if (g.view?.phase === "waiting" && g.view.joiningNextGame) {
+    return (
+      <main className="screen center">
+        <p className="lead">次のゲームから練習試合に参加します…</p>
+        <button onClick={() => g.send({ type: "forfeit" })}>やめる</button>
+        {inviteDialog}
+      </main>
+    );
+  }
   // 試合を探している間（待機中）も、ロビー（部屋）のまま。下の欄が待機の帯になる
   if (!g.view || g.view.phase === "waiting") {
     if (life?.status === "ended") {
@@ -78,31 +91,71 @@ export function App() {
       );
     }
     return (
-      <Lobby
-        me={me}
-        life={life}
-        status={g.status}
-        search={g.view ? { joined: g.view.joined, players: g.view.players } : null}
-        error={g.error}
-        onStart={g.start}
-        onCancel={toLobby}
-        onLogout={() => void auth.logout()}
-      />
+      <>
+        <Lobby
+          me={me}
+          life={life}
+          status={g.status}
+          search={g.view ? { joined: g.view.joined, players: g.view.players } : null}
+          queue={g.queue}
+          error={g.error}
+          onStart={g.start}
+          onCancel={toLobby}
+          onPractice={() => g.send({ type: "practice" })}
+          onKeepWaiting={() => g.send({ type: "keepWaiting" })}
+          onLogout={() => void auth.logout()}
+        />
+        {inviteDialog}
+      </>
     );
   }
   return (
-    <Table
-      view={g.view}
-      offset={g.offset}
-      checks={g.checks}
-      chat={g.chat}
-      error={g.error}
-      status={g.status}
-      send={g.send}
-      sendChat={g.sendChat}
-      settlement={settlement}
-      onLobby={toLobby}
-    />
+    <>
+      <Table
+        view={g.view}
+        offset={g.offset}
+        checks={g.checks}
+        chat={g.chat}
+        error={g.error}
+        status={g.status}
+        queue={g.queue}
+        send={g.send}
+        sendChat={g.sendChat}
+        settlement={settlement}
+        onLobby={toLobby}
+      />
+      {inviteDialog}
+    </>
+  );
+}
+
+/** 本番の誘い：「4人そろいました。本番の試合をしませんか？」。参加費と借入は人生のお金の状態から出す */
+function InviteDialog(props: { invite: Invite; life: LifeView; offset: number; onAnswer: (accept: boolean) => void }) {
+  const { invite, life } = props;
+  const now = useServerNow(props.offset);
+  const left = Math.max(0, Math.ceil((invite.deadline - now) / 1000));
+  const borrow = borrowFor(life.nextFee, life.cash);
+  return (
+    <div className="overlay">
+      <div className="invite" role="dialog" aria-label="本番の誘い">
+        <p className="invite-title">4人そろいました。本番の試合をしませんか？</p>
+        <p className="invite-fee">
+          参加費 <strong>{life.nextFee}万</strong>
+          {borrow > 0 && <span className="borrow">（うち{borrow}万を借ります）</span>}
+        </p>
+        <p className="hint">受けると練習試合を抜けて、すぐに本番が始まります。断ると本番の待ち行列から外れます（練習は続きます）</p>
+        {invite.answered ? (
+          <p className="lead">ほかの人の返事を待っています…（残り{left}秒）</p>
+        ) : (
+          <div className="quick">
+            <button onClick={() => props.onAnswer(false)}>断る</button>
+            <button className="primary" onClick={() => props.onAnswer(true)}>
+              受ける（残り{left}秒）
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -171,12 +224,14 @@ function Table(props: {
   chat: ChatMessage[];
   error: string | null;
   status: Status;
+  queue: QueueView | null;
   send: Send;
   sendChat: (text: string) => void;
   settlement: SettlementView | null;
   onLobby: () => void;
 }) {
   const { view, send } = props;
+  const practice = view.kind === "practice";
   const now = useServerNow(props.offset);
   const [, left, top, right] = clockwise(view.seats, view.you.seat);
 
@@ -185,7 +240,28 @@ function Table(props: {
       <header className="bar">
         <span className="logo small">疑心暗金</span>
         <GameMarks outcomes={view.outcomes} total={view.gamesPerMatch} current={view.game} finished={view.phase === "finished"} />
-        <span className="bar-right">{props.status === "reconnecting" && <span className="badge warn">再接続中…</span>}</span>
+        <span className="bar-right">
+          {props.status === "reconnecting" && <span className="badge warn">再接続中…</span>}
+          {practice && (
+            <>
+              <span className="badge practice" title="練習試合ではお金も記録も動きません">
+                練習試合
+              </span>
+              {props.queue?.queued ? (
+                <span className="badge" title="4人そろったら、本番に誘います">
+                  本番を待っています
+                </span>
+              ) : (
+                <button className="small" onClick={() => send({ type: "join" })}>
+                  本番を待つ
+                </button>
+              )}
+              <button className="small" onClick={() => send({ type: "forfeit" })} title="練習試合なので、いつやめても何も起きません">
+                やめる
+              </button>
+            </>
+          )}
+        </span>
       </header>
 
       <div className="area-top">{top && <Seat seat={top} view={view} checks={props.checks} send={send} />}</div>
@@ -299,6 +375,11 @@ function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; c
     <div className={`seat s${seat.seat} ${state.cls}`} title={state.label}>
       <div className="seat-name">
         <SeatMark seat={seat.seat} />
+        {seat.bot && (
+          <span className="bot-tag" title="Bot（練習試合の相手）">
+            Bot
+          </span>
+        )}
       </div>
       <div className="envelope" aria-label={state.label}>
         {state.icon}
@@ -517,18 +598,21 @@ function Finished(props: { view: MatchView; send: Send; settlement: SettlementVi
   const f = view.finished;
   if (!f) return null;
   const ended = settlement?.lifeEnded === true;
+  const practice = view.kind === "practice";
   return (
     <div className="finished">
       <div className="result">
         <span className="result-title">{f.draw ? "Draw" : "終了"}</span>
         <strong>{f.money}万</strong>
         <span>{f.rank}位</span>
-        <span title={`次の参加費 ${f.nextFee}万`}>実質 {signedMan(f.money - f.nextFee)}</span>
+        {!practice && <span title={`次の参加費 ${f.nextFee}万`}>実質 {signedMan(f.money - f.nextFee)}</span>}
       </div>
-      <SettlementPanel settlement={settlement} />
+      {!practice && <SettlementPanel settlement={settlement} />}
       <div className="quick">
         <button onClick={() => setShowRecord((s) => !s)}>{showRecord ? "牌譜を閉じる" : "牌譜を見る"}</button>
-        {ended ? (
+        {practice ? (
+          <span className="hint">次の練習試合がまもなく始まります</span>
+        ) : ended ? (
           <button className="primary" onClick={props.onLobby}>
             人生の結果へ
           </button>

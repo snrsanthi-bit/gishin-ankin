@@ -2,7 +2,7 @@
  * ロビー（試合と試合の間）：プレイヤーの部屋、参加と待機の帯、人生終了。試合結果のお金の欄もここに置く
  */
 import { useEffect, useRef, useState } from "react";
-import type { LifeView, SettlementView } from "@gishin-ankin/server/protocol";
+import type { LifeView, QueueView, SettlementView } from "@gishin-ankin/server/protocol";
 import { borrowFor, elapsed, feeBreakdown, man, signedMan, skyStage, type SkyStage } from "./format.ts";
 import type { Me } from "./useAuth.ts";
 import type { Status } from "./useGame.ts";
@@ -22,9 +22,12 @@ export function Lobby(props: {
   life: LifeView | null;
   status: Status;
   search: Search;
+  queue: QueueView | null;
   error: string | null;
   onStart: () => void;
   onCancel: () => void;
+  onPractice: () => void;
+  onKeepWaiting: () => void;
   onLogout: () => void;
 }) {
   const { life } = props;
@@ -38,9 +41,12 @@ export function Lobby(props: {
         life={life}
         searching={searching}
         search={props.search}
+        queue={props.queue}
         error={props.error}
         onStart={props.onStart}
         onCancel={props.onCancel}
+        onPractice={props.onPractice}
+        onKeepWaiting={props.onKeepWaiting}
       />
     </main>
   );
@@ -98,11 +104,15 @@ function JoinBar(props: {
   life: LifeView | null;
   searching: boolean;
   search: Search;
+  queue: QueueView | null;
   error: string | null;
   onStart: () => void;
   onCancel: () => void;
+  onPractice: () => void;
+  onKeepWaiting: () => void;
 }) {
   const { life, searching } = props;
+  const offer = props.queue?.practiceOffer ?? "none";
   const [confirming, setConfirming] = useState(false);
   const since = useRef<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -122,10 +132,23 @@ function JoinBar(props: {
     <footer className="room-bar">
       {props.error && <p className="room-error">{props.error}</p>}
       <div className="bar-panel">
-        {searching ? (
+        {searching && offer === "ask" && !props.queue?.inviting ? (
           <>
             <div className="bar-text">
-              <span className="bar-label">対戦相手を探しています</span>
+              <span className="bar-label">まだ4人そろいません</span>
+              <span className="bar-sub">待っている間、Botと練習試合で遊べます（お金は動きません）。本番の順番はそのままです</span>
+            </div>
+            <button onClick={props.onKeepWaiting}>待ち続ける</button>
+            <button className="primary" onClick={props.onPractice}>
+              練習試合で遊ぶ
+            </button>
+          </>
+        ) : searching ? (
+          <>
+            <div className="bar-text">
+              <span className="bar-label">
+                {props.queue?.inviting ? "4人そろいました。ほかの人の返事を待っています" : "対戦相手を探しています"}
+              </span>
               <span className="bar-search">
                 <span className="chairs" aria-label={`${props.search?.joined ?? 1}/${props.search?.players ?? 4}人`}>
                   {Array.from({ length: props.search?.players ?? 4 }, (_, i) => (
@@ -135,6 +158,7 @@ function JoinBar(props: {
                 <span className="bar-elapsed">{elapsed(now - (since.current ?? now))}</span>
               </span>
             </div>
+            {offer === "available" && !props.queue?.inviting && <button onClick={props.onPractice}>練習試合で遊ぶ</button>}
             <button onClick={props.onCancel}>やめる</button>
           </>
         ) : confirming ? (
