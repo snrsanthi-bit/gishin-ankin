@@ -6,7 +6,7 @@ import type { RoomView } from "./room.ts";
 import type { ChatMessage } from "./chat.ts";
 import type { SettlementView } from "./life/types.ts";
 
-export type { RoomView, SeatView, LastGameView, FinishedView, RoomKind } from "./room.ts";
+export type { RoomView, SeatView, LastGameView, FinishedView, RoomKind, VoteView } from "./room.ts";
 export type { ChatMessage } from "./chat.ts";
 export type { LifeView, SettlementView } from "./life/types.ts";
 
@@ -30,7 +30,11 @@ export type ClientMessage =
   /** 練習試合を棄権する（本番では使えない） */
   | { type: "forfeit" }
   /** 本番の誘いへの返事 */
-  | { type: "invite"; accept: boolean };
+  | { type: "invite"; accept: boolean }
+  /** 「投票を開く」に賛成する（on=false で取り消し） */
+  | { type: "proposeVote"; on: boolean }
+  /** 投票：吊る席を選ぶ */
+  | { type: "vote"; seat: number };
 
 /** 本番の待ち行列での状態（本人にだけ送る） */
 export type QueueView = {
@@ -108,6 +112,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "forfeit" };
     case "invite":
       return typeof m["accept"] === "boolean" ? { type: "invite", accept: m["accept"] } : null;
+    case "proposeVote":
+      return typeof m["on"] === "boolean" ? { type: "proposeVote", on: m["on"] } : null;
+    case "vote":
+      return typeof m["seat"] === "number" && Number.isInteger(m["seat"]) ? { type: "vote", seat: m["seat"] } : null;
     default:
       return null;
   }
