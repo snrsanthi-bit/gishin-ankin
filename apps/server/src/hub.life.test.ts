@@ -44,6 +44,8 @@ async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) 
     checkEntry: (id) => lives.checkEntry(id),
     startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
     finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+    finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
   };
   const hub = new Hub({
@@ -127,6 +129,8 @@ test("参加費を払えなかったら試合を取りやめ、全員をタイ�
       throw new Error("わざと失敗");
     },
     finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+    finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
   }));
   const original = console.error;
@@ -159,4 +163,30 @@ test("試合中のチャットを運営用に保存する。伏せ字にした�
       ["b", "＊＊＊ に電話して", "090-1234-5678 に電話して"],
     ],
   );
+});
+
+test("練習試合はお金を動かさず、記録（kind = practice）とチャットだけ残す", async () => {
+  const { hub, conns, cash, store } = await setup();
+  const a = conns[0];
+  assert.ok(a);
+  const at = (msg: object, now: number) => hub.handle(a, JSON.stringify(msg), now);
+  await at({ type: "join" }, T0);
+  hub.tick(T0 + 60_000);
+  await at({ type: "practice" }, T0 + 60_000);
+  await at({ type: "chat", text: "練習です" }, T0 + 60_001);
+  await hub.idle();
+  assert.equal(await cash("a"), 300, "参加費は払わない");
+
+  await at({ type: "forfeit" }, T0 + 60_002);
+  await hub.idle();
+  assert.equal(await cash("a"), 300);
+  const match = await store.tx((tx) => tx.getMatch("m1"));
+  assert.equal(match?.kind, "practice");
+  assert.equal(match?.status, "finished", "人間がいなくなったので閉じた");
+  const seats = await store.tx((tx) => tx.getSeats("m1"));
+  assert.equal(seats.length, 4);
+  assert.deepEqual(seats.filter((s) => s.accountId !== null).map((s) => s.accountId), ["a"]);
+  assert.ok(seats.every((s) => s.lifeId === null && s.entry === null));
+  const chat = await store.tx((tx) => tx.listChatMessages("m1"));
+  assert.deepEqual(chat.map((m) => m.text), ["練習です"]);
 });

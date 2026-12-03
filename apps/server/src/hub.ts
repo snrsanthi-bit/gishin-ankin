@@ -7,12 +7,14 @@
  * - 状態が変わったら、その部屋の全員に、それぞれの見え方で画面情報を送る
  * - 人生のお金（life）があれば、入室前に入れるか確かめ、試合の開始・終了でお金を動かす。
  *   お金の処理（DB）は非同期で、試合の進行（部屋）は止めない。life がなければ今までどおりお金は動かない
+ * - 60秒待ってもそろわなければ、練習試合を勧める。練習試合では空いた席にBotが座り、お金は動かない
+ *   （設計_epic-practice 3章）。練習中も本番の待ち行列には並んだまま
  */
 import { randomUUID } from "node:crypto";
 import type { ChatToSave } from "./life/archive.ts";
 import type { SeatPlayer, SettlementView } from "./life/types.ts";
 import { DEFAULT_ROOM_CONFIG, Room, type MatchSummary, type RoomConfig } from "./room.ts";
-import { parseClientMessage, type ServerMessage } from "./protocol.ts";
+import { parseClientMessage, type QueueView, type ServerMessage } from "./protocol.ts";
 
 export interface Conn {
   send(text: string): void;
@@ -25,6 +27,9 @@ export interface LifeGate {
   startMatch(matchId: string, kind: "real", players: readonly SeatPlayer[], now: Date): Promise<void>;
   finishMatch(matchId: string, summary: MatchSummary, now: Date): Promise<Map<string, SettlementView> | null>;
   saveChat(chat: ChatToSave): Promise<void>;
+  /** 練習試合の記録（お金は動かない。チャットを残すため） */
+  startPractice(matchId: string, seats: readonly { seat: number; accountId: string | null }[], now: Date): Promise<void>;
+  finishPractice(matchId: string, summary: MatchSummary, now: Date): Promise<void>;
 }
 
 export type HubOptions = {
@@ -33,6 +38,19 @@ export type HubOptions = {
   seed?: number;
   life?: LifeGate;
   newMatchId?: () => string;
+  /** 練習試合を勧めるまでの待ち時間（ミリ秒）。開発仕様の MATCH_WAIT_SEC */
+  matchWaitMs?: number;
+  /** 練習試合が終わってから、次の練習試合を始めるまで（結果を見る時間） */
+  practiceNextMs?: number;
+};
+
+type QueueEntry = {
+  id: string;
+  since: number;
+  /** 練習試合の誘い（練習試合で遊ぶ／待ち続ける）を出したか */
+  asked: boolean;
+  /** 待ち続けを選んだか */
+  keptWaiting: boolean;
 };
 
 export class Hub {
@@ -41,7 +59,11 @@ export class Hub {
   private rooms: Room[] = [];
   private readonly roomOf = new Map<string, Room>();
   /** 本番の待ち行列（来た順）。並んでいる人は、まだ部屋に入っていない */
-  private queue: { id: string; since: number }[] = [];
+  private queue: QueueEntry[] = [];
+  private readonly matchWaitMs: number;
+  private readonly practiceNextMs: number;
+  /** 終わった練習試合の、次の練習試合を始める時刻 */
+  private readonly practiceNextAt = new WeakMap<Room, number>();
   private readonly connsOf = new Map<string, Set<Conn>>();
   /** 接続 → プレイヤー（アカウント）の id。つないだ時点で決まる */
   private readonly playerOf = new Map<Conn, string>();
@@ -61,6 +83,8 @@ export class Hub {
     this.seed = options.seed ?? Math.floor(Math.random() * 1e9);
     this.life = options.life ?? null;
     this.newMatchId = options.newMatchId ?? randomUUID;
+    this.matchWaitMs = options.matchWaitMs ?? 60_000;
+    this.practiceNextMs = options.practiceNextMs ?? 10_000;
   }
 
   /** お金の処理（非同期）がすべて終わるまで待つ（テスト用） */
@@ -70,7 +94,8 @@ export class Hub {
 
   /** 試合の途中か（リロードしたあと、自動で試合に戻すかどうかに使う） */
   isPlaying(playerId: string): boolean {
-    return this.roomOf.get(playerId)?.phase === "playing";
+    const room = this.roomOf.get(playerId);
+    return room?.kind === "real" && room.phase === "playing";
   }
 
   get roomCount(): number {
@@ -106,7 +131,25 @@ export class Hub {
     const id = this.playerOf.get(conn);
     if (!id) return send(conn, { type: "error", message: "ログインしてください" });
 
-    if (msg.type === "join") return this.requestJoin(conn, id, now);
+    switch (msg.type) {
+      case "join":
+        return this.requestJoin(conn, id, now);
+      case "practice":
+        return this.startPracticing(conn, id, now);
+      case "keepWaiting": {
+        const q = this.queue.find((e) => e.id === id);
+        if (q) q.keptWaiting = true;
+        return this.sendQueueState(id, now);
+      }
+      case "leaveQueue": {
+        if (!this.isQueued(id)) return this.sendQueueState(id, now);
+        this.queue = this.queue.filter((e) => e.id !== id);
+        this.sendQueueViews(now);
+        this.sendQueueState(id, now);
+        if (!this.roomOf.has(id)) for (const c of this.connsOf.get(id) ?? []) send(c, { type: "left" });
+        return;
+      }
+    }
 
     const room = this.roomOf.get(id);
     if (!room && this.isQueued(id)) {
@@ -142,8 +185,15 @@ export class Hub {
       }
       case "next": {
         if (room.phase !== "finished") return send(conn, { type: "error", message: "試合はまだ終わっていません" });
+        if (room.kind === "practice") return; // 次の練習試合は自動で始まる
         this.roomOf.delete(id);
         return this.requestJoin(conn, id, now);
+      }
+      case "forfeit": {
+        if (room.kind !== "practice") return send(conn, { type: "error", message: "本番の試合は棄権できません" });
+        this.leavePractice(id, room, now);
+        this.afterLeavingPractice(id, now, null);
+        return;
       }
     }
     this.broadcast(room, now);
@@ -157,13 +207,19 @@ export class Hub {
     conns?.delete(conn);
     if (conns && conns.size > 0) return; // 別のタブでまだつながっている
     this.connsOf.delete(id);
+    const now = Date.now();
     if (this.isQueued(id)) {
       // 待っている間に切断したら、待ち行列から外れる
       this.queue = this.queue.filter((q) => q.id !== id);
-      this.sendQueueViews();
+      this.sendQueueViews(now);
     }
     const room = this.roomOf.get(id);
     if (!room) return;
+    if (room.kind === "practice") {
+      // 練習試合は、切断したらその場でBotに引き継ぐ
+      this.leavePractice(id, room, now);
+      return;
+    }
     room.leave(id);
     if (room.phase === "waiting") this.roomOf.delete(id);
     this.broadcast(room, Date.now());
@@ -172,11 +228,27 @@ export class Hub {
 
   /** 定期的に呼ぶ。締め切りを過ぎたゲームを締め切り、全員に知らせる */
   tick(now: number): void {
-    for (const room of this.rooms) {
+    for (const room of [...this.rooms]) {
       if (room.tick(now)) {
         this.broadcast(room, now);
         this.afterChange(room, now);
       }
+      if (room.kind !== "practice") continue;
+      // 3ゲーム続けて不在で、Botに引き継がれた人
+      for (const id of room.takeReplaced()) {
+        if (this.roomOf.get(id) !== room) continue;
+        this.roomOf.delete(id);
+        this.afterLeavingPractice(id, now, "3ゲーム続けて不在だったので、練習試合を抜けました");
+      }
+      this.closeIfEmpty(room, now);
+      const nextAt = this.practiceNextAt.get(room);
+      if (room.phase === "finished" && nextAt !== undefined && now >= nextAt) this.restartPractice(room, now);
+    }
+    // 待ち始めて一定時間たった人に、練習試合を勧める
+    for (const q of this.queue) {
+      if (q.asked || now - q.since < this.matchWaitMs) continue;
+      q.asked = true;
+      this.sendQueueState(q.id, now);
     }
     this.cleanup();
   }
@@ -184,7 +256,7 @@ export class Hub {
   /** 入室の前に、人生のお金で入れるかを確かめる（続いている試合に戻るときは確かめない） */
   private async requestJoin(conn: Conn, id: string, now: number): Promise<void> {
     const current = this.roomOf.get(id);
-    const returning = current !== undefined && current.phase !== "finished";
+    const returning = current !== undefined && current.kind === "real" && current.phase !== "finished";
     if (this.life && !returning) {
       await this.finishing.get(id);
       let error: string | null;
@@ -202,21 +274,23 @@ export class Hub {
 
   private join(conn: Conn, id: string, now: number): void {
     let room = this.roomOf.get(id);
-    if (room?.phase === "finished") {
+    if (room?.kind === "real" && room.phase === "finished") {
       this.roomOf.delete(id);
       room = undefined;
     }
     send(conn, { type: "welcome" });
-    if (room) {
+    if (room?.kind === "real") {
       room.join(id, now); // 入り直し：前回の部屋がまだ続いていれば、同じ席へ戻す
       this.broadcast(room, now);
       this.afterChange(room, now);
       if (room.phase !== "waiting") send(conn, { type: "chatHistory", messages: room.chatHistory() });
       return;
     }
-    if (!this.isQueued(id)) this.queue.push({ id, since: now });
+    // 練習試合中なら、練習を続けたまま並ぶ
+    if (!this.isQueued(id)) this.queue.push({ id, since: now, asked: false, keptWaiting: false });
     this.matchQueue(now);
-    this.sendQueueViews();
+    this.sendQueueViews(now);
+    this.sendQueueState(id, now);
   }
 
   /** 待ち行列の先頭から4人ずつ、本番の部屋に入れて試合を始める */
@@ -227,21 +301,111 @@ export class Hub {
       this.queue = this.queue.slice(n);
       const room = this.createRoom();
       for (const { id } of group) {
+        // 練習中の人は、練習試合を抜けて（席はBotが引き継ぐ）本番へ
+        const practice = this.roomOf.get(id);
+        if (practice?.kind === "practice") this.leavePractice(id, practice, now);
         room.join(id, now);
         this.roomOf.set(id, room);
       }
       this.broadcast(room, now);
       this.afterChange(room, now);
       this.sendToRoom(room, { type: "chatHistory", messages: room.chatHistory() });
+      for (const { id } of group) this.sendQueueState(id, now);
     }
   }
 
-  /** 待ち行列に並んでいる人に、待っている画面を送る */
-  private sendQueueViews(): void {
+  /** 練習試合で遊ぶ：Botの席がある練習試合に途中参加する（人間が多いほうへ）。なければ新しく作る */
+  private startPracticing(conn: Conn, id: string, now: number): void {
+    const current = this.roomOf.get(id);
+    if (current?.kind === "practice") return send(conn, { type: "error", message: "すでに練習試合中です" });
+    if (current) return send(conn, { type: "error", message: "試合中です" });
+    const q = this.queue.find((e) => e.id === id);
+    if (!q) return send(conn, { type: "error", message: "先に試合に参加してください" });
+    if (now - q.since < this.matchWaitMs) return send(conn, { type: "error", message: "もう少し待つと練習試合で遊べます" });
+
+    const open = this.rooms
+      .filter((r) => r.kind === "practice" && r.phase === "playing" && r.freeBotSeats() > 0)
+      .sort((a, b) => b.playerIds().length - a.playerIds().length)[0];
+    let room: Room;
+    if (open) {
+      room = open;
+      const r = room.reserveSeat(id);
+      if (!r.ok) return send(conn, { type: "error", message: r.error });
+      this.roomOf.set(id, room);
+    } else {
+      room = new Room(this.roomConfig, this.seed++, "practice");
+      this.rooms.push(room);
+      room.join(id, now);
+      room.startWithBots(now);
+      this.roomOf.set(id, room);
+    }
+    this.broadcast(room, now);
+    this.afterChange(room, now);
+    send(conn, { type: "chatHistory", messages: room.chatHistory() });
+    this.sendQueueState(id, now);
+  }
+
+  /** 練習試合を抜ける（棄権・切断・本番へ移る）。席はBotが引き継ぐ */
+  private leavePractice(id: string, room: Room, now: number): void {
+    room.forfeit(id, now);
+    room.takeReplaced(); // 自分で抜けた分。受け付け係がここで片付ける
+    if (this.roomOf.get(id) === room) this.roomOf.delete(id);
+    this.broadcast(room, now);
+    this.closeIfEmpty(room, now);
+  }
+
+  /** 練習試合を抜けたあと：本番を待っていれば待つ画面へ、待っていなければロビーへ */
+  private afterLeavingPractice(id: string, now: number, message: string | null): void {
+    for (const c of this.connsOf.get(id) ?? []) {
+      if (message) send(c, { type: "error", message });
+      if (!this.isQueued(id)) send(c, { type: "left" });
+    }
+    this.sendQueueViews(now);
+    this.sendQueueState(id, now);
+  }
+
+  /** 人間がいなくなった練習試合を閉じる */
+  private closeIfEmpty(room: Room, now: number): void {
+    if (room.kind !== "practice" || room.playerIds().length > 0) return;
+    this.rooms = this.rooms.filter((r) => r !== room);
+    this.closePracticeRecord(room, now);
+  }
+
+  /** 練習試合が終わったら、その部屋の人間で次の練習試合を始める（席は振り直し、空いた席はBot） */
+  private restartPractice(old: Room, now: number): void {
+    const ids = old.playerIds().filter((id) => this.roomOf.get(id) === old && this.connsOf.has(id));
+    this.rooms = this.rooms.filter((r) => r !== old);
+    for (const id of old.playerIds()) if (this.roomOf.get(id) === old) this.roomOf.delete(id);
+    if (ids.length === 0) return;
+    const room = new Room(this.roomConfig, this.seed++, "practice");
+    this.rooms.push(room);
+    for (const id of ids) {
+      room.join(id, now);
+      this.roomOf.set(id, room);
+    }
+    room.startWithBots(now);
+    this.broadcast(room, now);
+    this.afterChange(room, now);
+    this.sendToRoom(room, { type: "chatHistory", messages: room.chatHistory() });
+  }
+
+  /** 本番の待ち行列での状態を、本人に送る */
+  private sendQueueState(id: string, now: number): void {
+    const q = this.queue.find((e) => e.id === id);
+    const practicing = this.roomOf.get(id)?.kind === "practice";
+    let practiceOffer: QueueView["practiceOffer"] = "none";
+    if (q && !practicing && now - q.since >= this.matchWaitMs) practiceOffer = q.keptWaiting ? "available" : "ask";
+    const queue: QueueView = { queued: q !== undefined, since: q?.since ?? null, practicing, practiceOffer };
+    for (const c of this.connsOf.get(id) ?? []) send(c, { type: "queue", queue });
+  }
+
+  /** 待ち行列に並んでいて、練習もしていない人に、待っている画面を送る */
+  private sendQueueViews(now: number): void {
     const players = this.roomConfig.players;
     for (const { id } of this.queue) {
+      if (this.roomOf.has(id)) continue;
       for (const conn of this.connsOf.get(id) ?? []) {
-        send(conn, { type: "view", view: { phase: "waiting", joined: this.queue.length, players }, now: Date.now() });
+        send(conn, { type: "view", view: { phase: "waiting", joined: this.queue.length, players }, now });
       }
     }
   }
@@ -254,6 +418,7 @@ export class Hub {
 
   /** 部屋の状態が変わったあと：試合が始まった・終わったら、人生のお金を動かす */
   private afterChange(room: Room, now: number): void {
+    if (room.kind === "practice") return this.afterPracticeChange(room, now);
     if (!this.life) return;
     if (room.phase !== "waiting" && !this.started.has(room)) {
       const p = this.startLife(this.life, room, now);
@@ -270,6 +435,40 @@ export class Hub {
         }),
       );
     }
+  }
+
+  /** 練習試合：記録を作る・閉じる。終わったら次の練習試合の時刻を決める */
+  private afterPracticeChange(room: Room, now: number): void {
+    if (room.phase === "finished" && !this.practiceNextAt.has(room)) this.practiceNextAt.set(room, now + this.practiceNextMs);
+    const life = this.life;
+    if (!life) return;
+    if (room.phase !== "waiting" && !this.started.has(room)) {
+      const seats = room.seatAssignments().map((a) => ({ seat: a.seat, accountId: a.bot ? null : a.playerId }));
+      const p = life.startPractice(this.matchId(room), seats, new Date(now)).then(
+        () => true,
+        (error: unknown) => {
+          console.error(error); // 記録が作れなくても、練習試合は続ける
+          return false;
+        },
+      );
+      this.started.set(room, p);
+      this.track(p.then(() => undefined));
+    }
+    if (room.phase === "finished") this.closePracticeRecord(room, now);
+  }
+
+  private closePracticeRecord(room: Room, now: number): void {
+    const life = this.life;
+    const started = this.started.get(room);
+    const summary = room.summary();
+    if (!life || !started || !summary || this.finishedRooms.has(room)) return;
+    this.finishedRooms.add(room);
+    const matchId = this.matchId(room);
+    this.track(
+      started.then(async (ok) => {
+        if (ok) await life.finishPractice(matchId, summary, new Date(now));
+      }),
+    );
   }
 
   private matchId(room: Room): string {

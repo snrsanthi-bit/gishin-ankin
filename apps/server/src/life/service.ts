@@ -146,6 +146,42 @@ export class LifeService {
   }
 
   /**
+   * 練習試合の記録を作る（お金は動かさない）。チャットを運営用に残すため。
+   * 席は始まったときの持ち主で残す（Botの席は accountId が空）
+   */
+  async startPractice(matchId: string, seats: readonly { seat: number; accountId: string | null }[], now: Date): Promise<void> {
+    await this.store.tx(async (tx) => {
+      await tx.createMatch({
+        id: matchId,
+        kind: "practice",
+        status: "in_progress",
+        startedAt: now,
+        endedAt: null,
+        draw: false,
+        bonusTotalYen: 0,
+        remainderYen: 0,
+        record: { v: 1, games: [] },
+      });
+      await tx.createSeats(
+        seats.map((s) => ({ matchId, seat: s.seat, accountId: s.accountId, lifeId: null, entry: null, settlement: null })),
+      );
+    });
+  }
+
+  /** 練習試合の記録を閉じる（途中で人がいなくなったときも、その時点までの記録で閉じる） */
+  async finishPractice(matchId: string, summary: MatchSummary, now: Date): Promise<void> {
+    await this.store.tx(async (tx) => {
+      await tx.closeMatch(matchId, "in_progress", "finished", {
+        endedAt: now,
+        draw: summary.draw,
+        bonusTotalYen: summary.bonusTotalYen,
+        remainderYen: summary.remainderYen,
+        record: { v: 1, games: summary.games },
+      });
+    });
+  }
+
+  /**
    * 試合の終了：席ごとに試合後の処理（利息・返済・次の参加費・人生終了の判定）をして保存する。
    * もう終わっている（または無効にした）試合なら null
    */
@@ -247,7 +283,7 @@ export class LifeService {
 
   /** サーバーの起動時：終わっていない本番・チュートリアルの試合をすべて無効にする。無効にした数を返す */
   async voidUnfinished(now: Date): Promise<number> {
-    const ids = await this.store.tx((tx) => tx.listMatchIds("in_progress", ["real", "tutorial"]));
+    const ids = await this.store.tx((tx) => tx.listMatchIds("in_progress", ["real", "practice", "tutorial"]));
     let n = 0;
     for (const id of ids) if (await this.voidMatch(id, now)) n++;
     return n;

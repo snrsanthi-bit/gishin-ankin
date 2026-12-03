@@ -6,7 +6,7 @@ import type { RoomView } from "./room.ts";
 import type { ChatMessage } from "./chat.ts";
 import type { SettlementView } from "./life/types.ts";
 
-export type { RoomView, SeatView, LastGameView, FinishedView } from "./room.ts";
+export type { RoomView, SeatView, LastGameView, FinishedView, RoomKind } from "./room.ts";
 export type { ChatMessage } from "./chat.ts";
 export type { LifeView, SettlementView } from "./life/types.ts";
 
@@ -22,7 +22,30 @@ export type ClientMessage =
   | { type: "checkMoney"; seat: number }
   | { type: "chat"; text: string }
   /** 試合が終わった部屋を出て、次の試合を探す */
-  | { type: "next" };
+  | { type: "next" }
+  /** 練習試合で遊ぶ（本番の待ち行列には並んだまま） */
+  | { type: "practice" }
+  /** 待ち続ける（60秒たったときの選択への返事） */
+  | { type: "keepWaiting" }
+  /** 本番の待ち行列から出る（練習していれば、練習だけ続く） */
+  | { type: "leaveQueue" }
+  /** 練習試合を棄権する（本番では使えない） */
+  | { type: "forfeit" };
+
+/** 本番の待ち行列での状態（本人にだけ送る） */
+export type QueueView = {
+  /** 本番の待ち行列に並んでいるか */
+  queued: boolean;
+  /** 並び始めた時刻（ミリ秒） */
+  since: number | null;
+  /** 練習試合をしているか */
+  practicing: boolean;
+  /**
+   * 練習試合の誘い。none：まだ（または練習中）／ask：「練習試合で遊ぶ／待ち続ける」を聞く／
+   * available：待ち続けを選んだあと（練習試合のボタンだけ出す）
+   */
+  practiceOffer: "none" | "ask" | "available";
+};
 
 /** サーバー → ブラウザ */
 export type ServerMessage =
@@ -37,6 +60,8 @@ export type ServerMessage =
   | { type: "chatHistory"; messages: ChatMessage[] }
   /** 試合後の処理の結果（本人にだけ）。試合が終わって少しあとに届く */
   | { type: "settlement"; settlement: SettlementView }
+  /** 本番の待ち行列での状態が変わった */
+  | { type: "queue"; queue: QueueView }
   /** 部屋から外された（試合を始められなかったなど）。タイトルに戻る */
   | { type: "left" }
   | { type: "error"; message: string };
@@ -66,6 +91,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case "next":
       return { type: "next" };
+    case "practice":
+      return { type: "practice" };
+    case "keepWaiting":
+      return { type: "keepWaiting" };
+    case "leaveQueue":
+      return { type: "leaveQueue" };
+    case "forfeit":
+      return { type: "forfeit" };
     default:
       return null;
   }
