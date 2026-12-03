@@ -58,13 +58,33 @@ test("入室するとidが渡され、4人そろうと全員に試合の画面�
   assert.equal(hub.roomCount, 1);
 });
 
-test("5人目は新しい部屋で待つ", () => {
+test("5人目は待ち行列で待つ（部屋はまだ作らない）", () => {
   const hub = hubWith();
   fourJoined(hub);
   const fifth = fresh(hub);
   send(hub, fifth, { type: "join" });
   assert.deepEqual(fifth.last("view")?.view, { phase: "waiting", joined: 1, players: 4 });
-  assert.equal(hub.roomCount, 2);
+  assert.equal(hub.roomCount, 1);
+  assert.equal(hub.queueLength, 1);
+  assert.equal(hub.isQueued(fifth.id), true);
+});
+
+test("待ち行列は来た順。4人そろったら先頭の4人で始まる", () => {
+  const hub = hubWith();
+  const conns = [0, 1, 2, 3, 4].map(() => fresh(hub));
+  conns.forEach((c, i) => send(hub, c, { type: "join" }, i));
+  for (const c of conns.slice(0, 4)) assert.equal(c.last("view")?.view.phase, "playing");
+  assert.equal(conns[4]?.last("view")?.view.phase, "waiting");
+  assert.equal(hub.queueLength, 1);
+});
+
+test("待っている間にもう一度 join しても、二重には並ばない", () => {
+  const hub = hubWith();
+  const a = fresh(hub);
+  send(hub, a, { type: "join" });
+  send(hub, a, { type: "join" });
+  assert.equal(hub.queueLength, 1);
+  assert.deepEqual(a.last("view")?.view, { phase: "waiting", joined: 1, players: 4 });
 });
 
 test("全員が確定すると、その場で次のゲームの画面が全員に届く", () => {
@@ -127,7 +147,7 @@ test("切断しても、同じアカウントでつなぎ直せば同じ席に�
   assert.equal(v.you.seat, seat);
 });
 
-test("待機中に切断すると部屋から外れる", () => {
+test("待機中に切断すると待ち行列から外れる", () => {
   const hub = hubWith();
   const a = fresh(hub);
   const b = fresh(hub);
@@ -135,6 +155,7 @@ test("待機中に切断すると部屋から外れる", () => {
   send(hub, b, { type: "join" });
   hub.disconnect(a);
   assert.deepEqual(b.last("view")?.view, { phase: "waiting", joined: 1, players: 4 });
+  assert.equal(hub.isQueued(a.id), false);
 });
 
 test("試合の途中かどうか（待機中・終わった後は途中ではない）", () => {

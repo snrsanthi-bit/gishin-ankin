@@ -1,7 +1,8 @@
 /**
  * 接続と部屋の受付係。WebSocket ライブラリには依存しない（Conn は send だけを持つ）。
  * - 接続ごとに、誰の接続か（ログインしたアカウントの id）を attach で決める。プレイヤーの id は送られてきたものを使わない
- * - 入室してきた人を、空きのある待機中の部屋に入れる（なければ作る）
+ * - 入室してきた人を本番の待ち行列に並べ、4人そろったら部屋を作って試合を始める
+ *   （部屋とは別に並ぶのは、練習試合をしながら本番を待てるようにするため。設計_epic-practice 2章）
  * - メッセージを部屋の操作に変える
  * - 状態が変わったら、その部屋の全員に、それぞれの見え方で画面情報を送る
  * - 人生のお金（life）があれば、入室前に入れるか確かめ、試合の開始・終了でお金を動かす。
@@ -39,6 +40,8 @@ export class Hub {
   private seed: number;
   private rooms: Room[] = [];
   private readonly roomOf = new Map<string, Room>();
+  /** 本番の待ち行列（来た順）。並んでいる人は、まだ部屋に入っていない */
+  private queue: { id: string; since: number }[] = [];
   private readonly connsOf = new Map<string, Set<Conn>>();
   /** 接続 → プレイヤー（アカウント）の id。つないだ時点で決まる */
   private readonly playerOf = new Map<Conn, string>();
@@ -74,6 +77,16 @@ export class Hub {
     return this.rooms.length;
   }
 
+  /** 本番の待ち行列に並んでいる人数 */
+  get queueLength(): number {
+    return this.queue.length;
+  }
+
+  /** 本番の待ち行列に並んでいるか */
+  isQueued(playerId: string): boolean {
+    return this.queue.some((q) => q.id === playerId);
+  }
+
   /** 接続が誰のものかを決める（ログインの確認が済んだ接続だけを渡す） */
   attach(conn: Conn, playerId: string): void {
     const prev = this.playerOf.get(conn);
@@ -96,6 +109,10 @@ export class Hub {
     if (msg.type === "join") return this.requestJoin(conn, id, now);
 
     const room = this.roomOf.get(id);
+    if (!room && this.isQueued(id)) {
+      const message = msg.type === "chat" ? "試合が始まってから話せます" : "試合が始まるのを待っています";
+      return send(conn, { type: "error", message });
+    }
     if (!room) return send(conn, { type: "error", message: "先に入室してください" });
 
     switch (msg.type) {
@@ -140,6 +157,11 @@ export class Hub {
     conns?.delete(conn);
     if (conns && conns.size > 0) return; // 別のタブでまだつながっている
     this.connsOf.delete(id);
+    if (this.isQueued(id)) {
+      // 待っている間に切断したら、待ち行列から外れる
+      this.queue = this.queue.filter((q) => q.id !== id);
+      this.sendQueueViews();
+    }
     const room = this.roomOf.get(id);
     if (!room) return;
     room.leave(id);
@@ -184,19 +206,44 @@ export class Hub {
       this.roomOf.delete(id);
       room = undefined;
     }
+    send(conn, { type: "welcome" });
     if (room) {
       room.join(id, now); // 入り直し：前回の部屋がまだ続いていれば、同じ席へ戻す
-    } else {
-      // 待機中の部屋は4人そろった時点で試合が始まるので、待機中なら必ず空きがある
-      room = this.rooms.find((r) => r.phase === "waiting") ?? this.createRoom();
-      room.join(id, now);
-      this.roomOf.set(id, room);
+      this.broadcast(room, now);
+      this.afterChange(room, now);
+      if (room.phase !== "waiting") send(conn, { type: "chatHistory", messages: room.chatHistory() });
+      return;
     }
+    if (!this.isQueued(id)) this.queue.push({ id, since: now });
+    this.matchQueue(now);
+    this.sendQueueViews();
+  }
 
-    send(conn, { type: "welcome" });
-    this.broadcast(room, now);
-    this.afterChange(room, now);
-    if (room.phase !== "waiting") send(conn, { type: "chatHistory", messages: room.chatHistory() });
+  /** 待ち行列の先頭から4人ずつ、本番の部屋に入れて試合を始める */
+  private matchQueue(now: number): void {
+    const n = this.roomConfig.players;
+    while (this.queue.length >= n) {
+      const group = this.queue.slice(0, n);
+      this.queue = this.queue.slice(n);
+      const room = this.createRoom();
+      for (const { id } of group) {
+        room.join(id, now);
+        this.roomOf.set(id, room);
+      }
+      this.broadcast(room, now);
+      this.afterChange(room, now);
+      this.sendToRoom(room, { type: "chatHistory", messages: room.chatHistory() });
+    }
+  }
+
+  /** 待ち行列に並んでいる人に、待っている画面を送る */
+  private sendQueueViews(): void {
+    const players = this.roomConfig.players;
+    for (const { id } of this.queue) {
+      for (const conn of this.connsOf.get(id) ?? []) {
+        send(conn, { type: "view", view: { phase: "waiting", joined: this.queue.length, players }, now: Date.now() });
+      }
+    }
   }
 
   private createRoom(): Room {
