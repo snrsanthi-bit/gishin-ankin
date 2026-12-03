@@ -1247,3 +1247,12 @@ input.invalid {
   outline: 1px dashed #c0392b;
   outline-offset: 2px;
 }
+
+/* 牌譜：吊られたゲームの、吊られた席 */
+.record .hanged-cell {
+  background: rgb(192 57 43 / 15%);
+}
+.record .vote-col {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
