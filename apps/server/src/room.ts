@@ -20,6 +20,7 @@ import {
   createRng,
   newMatch,
   nextFeeOf,
+  hangSeat,
   resolveGame,
   shuffled,
   type Contribution,
@@ -49,6 +50,10 @@ export type RoomConfig = {
   botConfirmMaxMs: number;
   /** 人間が全員確定したあと、Botが確定を押すまでの最大の時間（全員確定による早期進行を止めないため） */
   botQuickMs: number;
+  /** 投票が始まるのに必要な「開く」の賛成の数（決定事項3-3） */
+  voteProposalsNeeded: number;
+  /** 吊るのに必要な票の数（一番多い席がこれ以上。同数なら吊らない） */
+  votesToHang: number;
 };
 
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
@@ -61,6 +66,8 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   botConfirmMinMs: 5_000,
   botConfirmMaxMs: 60_000,
   botQuickMs: 3_000,
+  voteProposalsNeeded: 2,
+  votesToHang: 2,
 };
 
 /** 本番か練習試合か。練習試合ではお金が動かず、空いた席にBotが座る */
@@ -87,9 +94,37 @@ type Player = {
   bot: Bot | null;
   /** Botが確定を押す時刻 */
   botConfirmAt: number | null;
+  /** 投票権（1試合に1回）。「投票を開く」に賛成して投票が始まると失う（決定事項3-3） */
+  voteRight: boolean;
 };
 
-export type SeatView = { seat: number; connected: boolean; confirmed: boolean; forfeited: boolean; bot: boolean };
+export type SeatView = {
+  seat: number;
+  connected: boolean;
+  confirmed: boolean;
+  forfeited: boolean;
+  bot: boolean;
+  /** 投票で吊られたか（全員に見える） */
+  hanged: boolean;
+};
+
+/** 投票（決定事項3-3）の画面情報 */
+export type VoteView = {
+  /** 自分の投票権が残っているか */
+  right: boolean;
+  /** このゲームで「投票を開く」に賛成した人数（誰かは出さない） */
+  proposals: number;
+  /** 投票が始まるのに必要な賛成の数 */
+  needed: number;
+  /** 自分が賛成しているか */
+  myProposal: boolean;
+  /** このゲームで投票が開いているか（締め切りで集計し、結果発表で吊られた席を出す） */
+  open: boolean;
+  /** 自分が票を入れた席 */
+  myBallot: number | null;
+  /** 直前に行われた投票の結果。吊られた席がなければ null（同数や2票未満） */
+  last: { game: number; hangedSeat: number | null } | null;
+};
 
 export type LastGameView = {
   /** そのゲームの開始時の自分の所持金 */
@@ -114,7 +149,12 @@ export type FinishedView = {
   nextFee: number;
   /** 牌譜：各ゲームの席ごとの出資額（棄権した席は null） */
   record: (number | null)[][];
+  /** 牌譜：投票が開かれたゲームと、吊られた席（誰も吊られなければ null）。誰が誰に入れたかは残さない */
+  votes: VoteRecord[];
 };
+
+/** 投票の記録。game はそのゲームの番号（1から） */
+export type VoteRecord = { game: number; hangedSeat: number | null };
 
 export type RoomView =
   | {
@@ -147,6 +187,7 @@ export type RoomView =
       /** 自分が1位か（同率を含む） */
       isTop: boolean;
       seats: SeatView[];
+      vote: VoteView;
       last: LastGameView | null;
       finished: FinishedView | null;
     };
@@ -158,6 +199,7 @@ export type MatchSummary = {
   bonusTotalYen: number;
   remainderYen: number;
   games: GameResult[];
+  votes: VoteRecord[];
 };
 
 export type Result<T = void> = { ok: true; value: T } | { ok: false; error: string };
@@ -186,6 +228,16 @@ export class Room {
   private readonly joining: string[] = [];
   /** Botに席を引き継いで部屋を出た人（受け付け係が取り出して、部屋とのつながりを外す） */
   private replaced: string[] = [];
+  /** このゲームで「投票を開く」に賛成した席 */
+  private proposals = new Set<number>();
+  /** このゲームで投票が開いているか */
+  private voteOpen = false;
+  /** 投票：票を入れた席 → 入れた先の席 */
+  private ballots = new Map<number, number>();
+  /** 締め切りで集計したが、まだ表示していない投票の結果（表示の瞬間に吊る） */
+  private pendingVote: { hangedSeat: number | null } | null = null;
+  /** この試合で行われた投票（牌譜に残す） */
+  private readonly votes: VoteRecord[] = [];
 
   constructor(config: RoomConfig = DEFAULT_ROOM_CONFIG, seed = Math.floor(Math.random() * 1e9), kind: RoomKind = "real") {
     this.config = config;
@@ -297,6 +349,7 @@ export class Room {
     player.confirmed = false;
     const { botConfirmMinMs: min, botConfirmMaxMs: max } = this.config;
     player.botConfirmAt = now + min + Math.floor(this.rng() * Math.max(0, max - min));
+    this.botVote(player);
   }
 
   /** 受付の始まり：途中参加の人をBotの席に座らせ、Botに決めさせる */
@@ -314,7 +367,102 @@ export class Room {
       seatOwner.confirmed = false;
       seatOwner.moneyChecksLeft = this.config.moneyChecksPerMatch;
     }
+    // 投票の賛成・票はゲームごとに数え直す（投票権は試合を通して1回）
+    this.proposals.clear();
+    this.voteOpen = false;
+    this.ballots.clear();
     for (const p of this.players) if (p.bot) this.prepareBot(p, now);
+  }
+
+  /**
+   * 「投票を開く」への賛成（on=false で取り消し）。投票権のある2人以上が賛成したら投票が始まり、
+   * 賛成した人は投票権を失う（決定事項3-3）
+   */
+  proposeVote(id: string, on: boolean): Result {
+    const player = this.players.find((p) => p.id === id && !p.bot);
+    if (!player) return err("この部屋の参加者ではありません");
+    return this.propose(player, on);
+  }
+
+  private propose(player: Player, on: boolean): Result {
+    const match = this.match;
+    if (this.phase !== "playing" || !match) return err("試合中ではありません");
+    if (this.stage !== "accepting") return err("集計中は提案できません");
+    if (match.seats[player.seat]?.forfeited) return err("棄権した席は提案できません");
+    if (this.voteOpen) return err("投票はもう始まっています");
+    if (!player.voteRight) return err("投票権はもう使いました");
+    if (!on) {
+      this.proposals.delete(player.seat);
+      return ok(undefined);
+    }
+    this.proposals.add(player.seat);
+    if (this.proposals.size >= this.config.voteProposalsNeeded) {
+      this.voteOpen = true;
+      for (const p of this.players) if (this.proposals.has(p.seat)) p.voteRight = false;
+      this.proposals.clear();
+    }
+    return ok(undefined);
+  }
+
+  /** 投票：吊る席を選ぶ（締め切りまで変えられる）。投票権がなくても票は入れられる。自分と、もう吊られた席には入れられない */
+  castVote(id: string, targetSeat: number): Result {
+    const player = this.players.find((p) => p.id === id && !p.bot);
+    if (!player) return err("この部屋の参加者ではありません");
+    return this.ballot(player, targetSeat);
+  }
+
+  private ballot(player: Player, targetSeat: number): Result {
+    const match = this.match;
+    if (this.phase !== "playing" || !match) return err("試合中ではありません");
+    if (this.stage !== "accepting") return err("集計中は投票できません");
+    if (!this.voteOpen) return err("投票は開いていません");
+    if (match.seats[player.seat]?.forfeited) return err("棄権した席は投票できません");
+    if (targetSeat === player.seat) return err("自分には投票できません");
+    const target = match.seats[targetSeat];
+    if (!target || target.forfeited) return err("その席には投票できません");
+    if (target.hanged) return err("その席はもう吊られています");
+    this.ballots.set(player.seat, targetSeat);
+    return ok(undefined);
+  }
+
+  /** 集計：一番票が多い席が、決めた票数以上なら吊る。同数なら誰も吊らない */
+  private tallyVotes(): number | null {
+    const counts = new Map<number, number>();
+    for (const target of this.ballots.values()) counts.set(target, (counts.get(target) ?? 0) + 1);
+    let best: number | null = null;
+    let bestCount = 0;
+    let tie = false;
+    for (const [seat, count] of counts) {
+      if (count > bestCount) {
+        best = seat;
+        bestCount = count;
+        tie = false;
+      } else if (count === bestCount) {
+        tie = true;
+      }
+    }
+    if (tie || best === null || bestCount < this.config.votesToHang) return null;
+    return best;
+  }
+
+  /**
+   * Botの投票：連続が途切れたあとは「開く」に賛成しやすい。投票が開いたら、ほかの席で一番お金を持っている席に入れる
+   * （人間が所持金確認や1位の通知から推理するのに近い形。外れることもある）
+   */
+  private botVote(player: Player): void {
+    const match = this.match;
+    if (!match || this.stage !== "accepting") return;
+    if (!this.voteOpen) {
+      const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
+      if (broke && player.voteRight && !this.proposals.has(player.seat) && this.rng() < 0.4) this.propose(player, true);
+      return;
+    }
+    if (this.ballots.has(player.seat)) return;
+    const others = match.seats.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== player.seat && !s.forfeited && !s.hanged);
+    if (others.length === 0) return;
+    const richest = others.reduce((a, b) => (b.s.money > a.s.money ? b : a));
+    const pick = this.rng() < 0.7 ? richest : (others[Math.floor(this.rng() * others.length)] ?? richest);
+    this.ballot(player, pick.i);
   }
 
   /** 退室・切断。待機中なら部屋から外し、試合中なら離席中として扱う */
@@ -405,6 +553,8 @@ export class Room {
           if (p.bot && !p.confirmed && p.botConfirmAt !== null) p.botConfirmAt = Math.min(p.botConfirmAt, now + this.config.botQuickMs);
         }
       }
+      // 投票が開いたら、Botも票を入れる（開いたのが人間の賛成でも）
+      if (this.voteOpen) for (const p of active) if (p.bot && !this.ballots.has(p.seat)) this.botVote(p);
       for (const p of active) {
         if (p.bot && !p.confirmed && p.botConfirmAt !== null && now >= p.botConfirmAt) {
           p.confirmed = true;
@@ -438,6 +588,7 @@ export class Room {
     }
     const inputs: Contribution[] = this.players.map((p) => p.input);
     this.pending = resolveGame(this.config.rules, this.match, inputs);
+    this.pendingVote = this.voteOpen ? { hangedSeat: this.tallyVotes() } : null;
     for (const p of this.players) {
       p.input = null;
       p.confirmed = false;
@@ -454,6 +605,12 @@ export class Room {
     this.pending = null;
     this.match = state;
     this.history.push(result);
+    if (this.pendingVote) {
+      const { hangedSeat } = this.pendingVote;
+      if (hangedSeat !== null) this.match = hangSeat(this.match, hangedSeat);
+      this.votes.push({ game: this.history.length, hangedSeat });
+      this.pendingVote = null;
+    }
     this.stage = "accepting";
     this.revealAt = null;
     if (state.finished) {
@@ -497,6 +654,7 @@ export class Room {
         rank: 1 + match.seats.filter((s) => s.money > money).length,
         nextFee: this.nextFee ?? this.config.rules.stake,
         record: this.history.map((g) => g.seats.map((s) => (s ? s.contribution : null))),
+        votes: [...this.votes],
       };
     }
 
@@ -528,7 +686,17 @@ export class Room {
         confirmed: p.confirmed,
         forfeited: match.seats[p.seat]?.forfeited ?? false,
         bot: p.bot !== null,
+        hanged: match.seats[p.seat]?.hanged ?? false,
       })),
+      vote: {
+        right: player.voteRight,
+        proposals: this.proposals.size,
+        needed: this.config.voteProposalsNeeded,
+        myProposal: this.proposals.has(player.seat),
+        open: this.voteOpen && this.stage === "accepting",
+        myBallot: this.ballots.get(player.seat) ?? null,
+        last: this.votes.at(-1) ?? null,
+      },
       last:
         lastResult && lastMine
           ? {
@@ -589,6 +757,7 @@ export class Room {
       bonusTotalYen: match.bonusTotalYen,
       remainderYen: match.remainderYen,
       games: [...this.history],
+      votes: [...this.votes],
     };
   }
 
@@ -604,5 +773,5 @@ export class Room {
 }
 
 function newPlayer(id: string): Player {
-  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, bot: null, botConfirmAt: null };
+  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, bot: null, botConfirmAt: null, voteRight: true };
 }

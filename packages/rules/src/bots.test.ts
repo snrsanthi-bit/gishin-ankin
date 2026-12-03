@@ -27,7 +27,7 @@ test("ただ乗り1体とお人好し3体：ただ乗りが勝ち、Drawには�
   const r = await playMatch(cfg, botDeciders(["allIn", "allIn", "allIn", "freeRider"]));
   assert.equal(r.final.draw, false);
   assert.equal(r.games.length, 10);
-  assert.deepEqual(r.final.seats.map((s) => s.money), [35, 35, 35, 374]);
+  assert.deepEqual(r.final.seats.map((s) => s.money), [9, 9, 9, 429]);
 });
 
 test("仕返しBotは、自分が出したのに裏切られた次のゲームだけ出さない", async () => {

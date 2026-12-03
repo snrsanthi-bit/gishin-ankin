@@ -1188,3 +1188,71 @@ input.invalid {
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 }
+
+/* 投票（決定事項3-3） */
+.vote-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+/* 自分の判断が要るとき：枠を光らせて、チャットを読んでいる目線でも気づけるようにする */
+.vote-bar.alert {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  animation: vote-pulse 1.6s ease-in-out infinite;
+}
+.vote-call {
+  color: var(--accent);
+  font-weight: 600;
+}
+@keyframes vote-pulse {
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vote-bar.alert {
+    animation: none;
+  }
+}
+.vote-bar.open {
+  color: var(--accent);
+  font-weight: 600;
+}
+.vote-bar .on,
+.vote-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.vote-count,
+.vote-result {
+  font-variant-numeric: tabular-nums;
+}
+.hanged-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid #c0392b;
+  color: #c0392b;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.seat.hanged {
+  outline: 1px dashed #c0392b;
+  outline-offset: 2px;
+}
+
+/* 牌譜：吊られたゲームの、吊られた席 */
+.record .hanged-cell {
+  background: rgb(192 57 43 / 15%);
+}
+.record .vote-col {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}

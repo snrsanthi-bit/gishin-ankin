@@ -176,7 +176,7 @@ export class LifeService {
         draw: summary.draw,
         bonusTotalYen: summary.bonusTotalYen,
         remainderYen: summary.remainderYen,
-        record: { v: 1, games: summary.games },
+        record: { v: 1, games: summary.games, votes: summary.votes },
       });
     });
   }
@@ -192,7 +192,7 @@ export class LifeService {
         draw: summary.draw,
         bonusTotalYen: summary.bonusTotalYen,
         remainderYen: summary.remainderYen,
-        record: { v: 1, games: summary.games },
+        record: { v: 1, games: summary.games, votes: summary.votes },
       });
       if (!changed) return null;
 

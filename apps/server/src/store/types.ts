@@ -38,7 +38,8 @@ export type MatchKind = "real" | "practice" | "tutorial";
 export type MatchStatus = "in_progress" | "finished" | "void";
 
 /** 牌譜。形を変えるときは v を上げ、古い版も読めるようにする */
-export type MatchRecord = { v: 1; games: GameResult[] };
+/** votes：投票が開かれたゲームと吊られた席（投票を入れる前の記録にはない） */
+export type MatchRecord = { v: 1; games: GameResult[]; votes?: { game: number; hangedSeat: number | null }[] };
 
 export type Match = {
   id: string;
