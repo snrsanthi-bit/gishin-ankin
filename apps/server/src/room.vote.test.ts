@@ -127,6 +127,21 @@ test("吊られた席が0円なら、そのあとの分け前が減る", () => {
   assert.ok(idAt(room, d) === "d");
 });
 
+test("もう吊られた席には投票できない", () => {
+  const room = fullRoom();
+  const d = seatOf(room, "d");
+  room.proposeVote("a", true);
+  room.proposeVote("b", true);
+  room.castVote("a", d);
+  room.castVote("b", d);
+  play(room, {});
+  room.proposeVote("c", true);
+  room.proposeVote("d", true);
+  const r = room.castVote("a", d);
+  assert.equal(r.ok, false);
+  assert.ok(room.castVote("a", seatOf(room, "c")).ok);
+});
+
 test("投票が開いていないときは票を入れられない", () => {
   const room = fullRoom();
   assert.equal(room.castVote("a", seatOf(room, "b")).ok, false);

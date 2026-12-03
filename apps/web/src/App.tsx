@@ -438,7 +438,8 @@ function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; c
     view.you.moneyChecksLeft > 0 &&
     !view.you.forfeited &&
     !seat.forfeited;
-  const canVote = view.phase === "playing" && view.vote.open && !view.you.forfeited && !seat.forfeited;
+  // もう吊られた席には入れられない（2回吊っても効き目は同じなので、票が割れるだけになる）
+  const canVote = view.phase === "playing" && view.vote.open && !view.you.forfeited && !seat.forfeited && !seat.hanged;
   const voted = view.vote.myBallot === seat.seat;
   return (
     <div className={`seat s${seat.seat} ${state.cls} ${seat.hanged ? "hanged" : ""}`} title={state.label}>
