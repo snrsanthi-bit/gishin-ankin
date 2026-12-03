@@ -1131,3 +1131,50 @@ input.invalid {
     display: none;
   }
 }
+
+/* 練習試合 */
+.badge.practice {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.bot-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* 本番の誘い */
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 420px;
+  padding: 20px 24px;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  background: var(--panel);
+}
+.invite-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: bold;
+}
+.invite-fee {
+  margin: 0;
+}
+.invite-fee strong {
+  color: var(--accent);
+  font-size: 1.3rem;
+}
+.invite-fee .borrow {
+  margin-left: 6px;
+  color: var(--bad);
+}
