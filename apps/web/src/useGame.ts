@@ -6,7 +6,7 @@
  *   最初の接続なら止まり、試合の途中でのつなぎ直しなら試し続ける（ログインが切れていたら、呼んだ側が stop する）
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatMessage, ClientMessage, RoomView, ServerMessage, SettlementView } from "@gishin-ankin/server/protocol";
+import type { ChatMessage, ClientMessage, QueueView, RoomView, ServerMessage, SettlementView } from "@gishin-ankin/server/protocol";
 
 // ログインを入れる前は、ブラウザに playerId を保存していた。もう使わないので消しておく
 try {
@@ -17,6 +17,8 @@ try {
 
 export type MoneyCheck = { game: number; seat: number; money: number };
 export type Status = "idle" | "connecting" | "open" | "reconnecting";
+/** 本番の誘い。answered：受けたあと（ほかの人の返事を待っている） */
+export type Invite = { deadline: number; answered: boolean };
 
 export function useGame(onConnectFailed?: () => void) {
   const [status, setStatus] = useState<Status>("idle");
@@ -26,6 +28,9 @@ export function useGame(onConnectFailed?: () => void) {
   /** 試合後の処理の結果（利息・返済・次の参加費）。試合が終わって少しあとに届く */
   const [settlement, setSettlement] = useState<SettlementView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** 本番の待ち行列での状態（練習試合の勧め・誘いの返事待ちなど） */
+  const [queue, setQueue] = useState<QueueView | null>(null);
+  const [invite, setInvite] = useState<Invite | null>(null);
   /** サーバー時刻 − 手元の時刻（残り時間の計算用） */
   const [offset, setOffset] = useState(0);
 
@@ -60,7 +65,10 @@ export function useGame(onConnectFailed?: () => void) {
           // 新しい試合が始まったら、前の試合の所持金確認の結果とチャットは消す
           const newMatch =
             msg.view.phase === "waiting" ||
-            (prev !== null && prev.phase !== "waiting" && (msg.view.game < prev.game || prev.phase === "finished") && msg.view.phase === "playing");
+            (prev !== null &&
+              prev.phase !== "waiting" &&
+              msg.view.phase === "playing" &&
+              (msg.view.game < prev.game || prev.phase === "finished" || msg.view.kind !== prev.kind));
           if (newMatch) {
             setChecks([]);
             setChat([]);
@@ -85,6 +93,26 @@ export function useGame(onConnectFailed?: () => void) {
         case "settlement":
           setSettlement(msg.settlement);
           break;
+        case "queue":
+          setQueue(msg.queue);
+          break;
+        case "invite":
+          setInvite({ deadline: msg.deadline, answered: false });
+          break;
+        case "inviteClosed": {
+          setInvite(null);
+          const note =
+            msg.result === "returned"
+              ? "返事がそろわなかったので、このまま待ちます"
+              : msg.result === "removed"
+                ? "本番の待ち行列から外れました（練習試合は続きます）"
+                : null;
+          if (note) {
+            setError(note);
+            setTimeout(() => setError((cur) => (cur === note ? null : cur)), 4000);
+          }
+          break;
+        }
         case "left":
           // 部屋から外された（試合を始められなかったなど）。タイトルへ戻る
           wanted.current = false;
@@ -93,6 +121,8 @@ export function useGame(onConnectFailed?: () => void) {
           setChecks([]);
           setChat([]);
           setSettlement(null);
+          setQueue(null);
+          setInvite(null);
           setStatus("idle");
           sock.close();
           break;
@@ -150,6 +180,8 @@ export function useGame(onConnectFailed?: () => void) {
     setChecks([]);
     setChat([]);
     setSettlement(null);
+    setQueue(null);
+    setInvite(null);
     setStatus("idle");
   }, []);
 
@@ -167,5 +199,14 @@ export function useGame(onConnectFailed?: () => void) {
 
   const sendChat = useCallback((text: string) => send({ type: "chat", text }), [send]);
 
-  return { status, view, checks, chat, settlement, error, offset, start, stop, send, sendChat };
+  /** 本番の誘いへの返事 */
+  const answerInvite = useCallback(
+    (accept: boolean) => {
+      send({ type: "invite", accept });
+      setInvite((cur) => (cur && accept ? { ...cur, answered: true } : null));
+    },
+    [send],
+  );
+
+  return { status, view, checks, chat, settlement, error, offset, queue, invite, start, stop, send, sendChat, answerInvite };
 }

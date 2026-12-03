@@ -6,9 +6,17 @@
  * - 他人の所持金・入力中の出資額は見せない（所持金確認で、ゲーム開始時の額だけ見られる）
  * - 誰が確定済みか・誰が離席中かは全員に見せる
  * - 出資の内訳（牌譜）は試合が終わってから
+ *
+ * 練習試合（kind = "practice"）では、人間のいない席にBotが座る（設計_epic-practice 3・4章）：
+ * - Botは人間の画面に出る情報だけで決める。性格は席に座るたびに選び、画面には出さない
+ * - 人間はいつでも棄権でき、席はBotが引き継ぐ。3ゲーム続けて不在になったときも同じ（棄権にはならない）
+ * - 後から来た人は、次のゲームの受付が始まるときに、Botの席に入れ替わって座る
  */
 import {
+  BOT_KINDS,
   DEFAULT_CONFIG,
+  botViewOf,
+  createBot,
   createRng,
   newMatch,
   nextFeeOf,
@@ -16,6 +24,7 @@ import {
   shuffled,
   type Contribution,
   type GameResult,
+  type Bot,
   type MatchState,
   type Rng,
   type RulesConfig,
@@ -35,6 +44,11 @@ export type RoomConfig = {
   moneyChecksPerMatch: number;
   rules: RulesConfig;
   chat: ChatConfig;
+  /** Botが確定を押すまでの時間（受付開始から、この範囲でばらつかせる。性格とは関係なく決める） */
+  botConfirmMinMs: number;
+  botConfirmMaxMs: number;
+  /** 人間が全員確定したあと、Botが確定を押すまでの最大の時間（全員確定による早期進行を止めないため） */
+  botQuickMs: number;
 };
 
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
@@ -44,7 +58,16 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   moneyChecksPerMatch: 1,
   rules: DEFAULT_CONFIG,
   chat: DEFAULT_CHAT_CONFIG,
+  botConfirmMinMs: 5_000,
+  botConfirmMaxMs: 60_000,
+  botQuickMs: 3_000,
 };
+
+/** 本番か練習試合か。練習試合ではお金が動かず、空いた席にBotが座る */
+export type RoomKind = "real" | "practice";
+
+/** Botの id の頭につける印（アカウントの id とは重ならない） */
+export const BOT_ID_PREFIX = "bot:";
 
 export type RoomPhase = "waiting" | "playing" | "finished";
 
@@ -60,9 +83,13 @@ type Player = {
   input: number | null;
   confirmed: boolean;
   moneyChecksLeft: number;
+  /** Botならその頭。人間なら null */
+  bot: Bot | null;
+  /** Botが確定を押す時刻 */
+  botConfirmAt: number | null;
 };
 
-export type SeatView = { seat: number; connected: boolean; confirmed: boolean; forfeited: boolean };
+export type SeatView = { seat: number; connected: boolean; confirmed: boolean; forfeited: boolean; bot: boolean };
 
 export type LastGameView = {
   /** そのゲームの開始時の自分の所持金 */
@@ -86,9 +113,16 @@ export type FinishedView = {
 };
 
 export type RoomView =
-  | { phase: "waiting"; joined: number; players: number }
+  | {
+      phase: "waiting";
+      joined: number;
+      players: number;
+      /** 練習試合に途中参加を待っている（次のゲームの受付が始まるときに座る） */
+      joiningNextGame?: true;
+    }
   | {
       phase: "playing" | "finished";
+      kind: RoomKind;
       /** 試合中の段階。集計中は出資・確定・所持金確認ができない（チャットはできる） */
       stage: RoomStage;
       /** 集計中のとき、結果を表示する時刻（ミリ秒）。それ以外は null */
@@ -113,7 +147,7 @@ export type RoomView =
 
 /** 試合の結果のまとめ（人生のお金の処理と、DBへの保存に使う） */
 export type MatchSummary = {
-  seats: { playerId: string; seat: number; money: number }[];
+  seats: { playerId: string; seat: number; money: number; bot: boolean }[];
   draw: boolean;
   bonusTotalYen: number;
   remainderYen: number;
@@ -126,6 +160,7 @@ const err = (error: string): Result<never> => ({ ok: false, error });
 
 export class Room {
   readonly config: RoomConfig;
+  readonly kind: RoomKind;
   phase: RoomPhase = "waiting";
   private readonly rng: Rng;
   private readonly players: Player[] = [];
@@ -140,9 +175,15 @@ export class Room {
   private readonly chatLog: StoredChatMessage[] = [];
   private nextChatId = 1;
   private readonly chatLimiter: RateLimiter;
+  private nextBotId = 1;
+  /** 練習試合に途中参加を待っている人（来た順） */
+  private readonly joining: string[] = [];
+  /** Botに席を引き継いで部屋を出た人（受け付け係が取り出して、部屋とのつながりを外す） */
+  private replaced: string[] = [];
 
-  constructor(config: RoomConfig = DEFAULT_ROOM_CONFIG, seed = Math.floor(Math.random() * 1e9)) {
+  constructor(config: RoomConfig = DEFAULT_ROOM_CONFIG, seed = Math.floor(Math.random() * 1e9), kind: RoomKind = "real") {
     this.config = config;
+    this.kind = kind;
     this.rng = createRng(seed);
     this.chatLimiter = new RateLimiter(config.chat.maxPerWindow, config.chat.windowMs);
   }
@@ -156,9 +197,118 @@ export class Room {
     }
     if (this.phase !== "waiting") return err("試合はすでに始まっています");
     if (this.players.length >= this.config.players) return err("満員です");
-    this.players.push({ id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0 });
+    this.players.push(newPlayer(id));
     if (this.players.length === this.config.players) this.start(now);
     return ok(undefined);
+  }
+
+  /** 練習試合：空いた席をBotで埋めて始める（人間が1人以上いるとき） */
+  startWithBots(now: number): Result {
+    if (this.kind !== "practice") return err("練習試合ではありません");
+    if (this.phase !== "waiting") return err("試合はすでに始まっています");
+    if (this.players.length === 0) return err("参加者がいません");
+    while (this.players.length < this.config.players) {
+      const p = newPlayer(this.newBotId());
+      p.bot = this.newBot();
+      this.players.push(p);
+    }
+    this.start(now);
+    return ok(undefined);
+  }
+
+  /**
+   * 練習試合への途中参加の予約。次のゲームの受付が始まるときに、Botの席に入れ替わって座る。
+   * 予約できるのは、まだ予約で埋まっていないBotの席があるときだけ
+   */
+  reserveSeat(id: string): Result {
+    if (this.kind !== "practice") return err("練習試合ではありません");
+    if (this.phase !== "playing") return err("試合中ではありません");
+    if (this.players.some((p) => p.id === id) || this.joining.includes(id)) return err("すでに参加しています");
+    if (this.freeBotSeats() <= 0) return err("空いている席がありません");
+    this.joining.push(id);
+    return ok(undefined);
+  }
+
+  /** 予約で埋まっていないBotの席の数 */
+  freeBotSeats(): number {
+    return this.players.filter((p) => p.bot).length - this.joining.length;
+  }
+
+  /** 練習試合の棄権：いつでもできる。席はBotが引き継ぐ（所持金もそのまま） */
+  forfeit(id: string, now: number): Result {
+    if (this.kind !== "practice") return err("本番の試合は棄権できません");
+    const pending = this.joining.indexOf(id);
+    if (pending >= 0) {
+      this.joining.splice(pending, 1);
+      return ok(undefined);
+    }
+    const player = this.players.find((p) => p.id === id && !p.bot);
+    if (!player) return err("この部屋の参加者ではありません");
+    if (this.phase === "waiting") {
+      this.players.splice(this.players.indexOf(player), 1);
+      return ok(undefined);
+    }
+    this.handToBot(player, now);
+    return ok(undefined);
+  }
+
+  /** Botに席を引き継いで部屋を出た人を取り出す（取り出すと空になる） */
+  takeReplaced(): string[] {
+    const out = this.replaced;
+    this.replaced = [];
+    return out;
+  }
+
+  /** 人間の席を、その場でBotに引き継ぐ */
+  private handToBot(player: Player, now: number): void {
+    this.replaced.push(player.id);
+    player.id = this.newBotId();
+    player.bot = this.newBot();
+    player.connected = true;
+    player.moneyChecksLeft = 0;
+    player.input = null;
+    player.confirmed = false;
+    player.botConfirmAt = null;
+    if (this.phase === "playing" && this.stage === "accepting") this.prepareBot(player, now);
+  }
+
+  private newBotId(): string {
+    return `${BOT_ID_PREFIX}${this.nextBotId++}`;
+  }
+
+  /** 性格は席に座るたびに選ぶ（前の試合の印象が当てにならないように） */
+  private newBot(): Bot {
+    const kind = BOT_KINDS[Math.floor(this.rng() * BOT_KINDS.length)] ?? "allIn";
+    return createBot(kind, this.rng);
+  }
+
+  /** Botの出資額を決め、確定を押す時刻を決める（受付の始まりに呼ぶ） */
+  private prepareBot(player: Player, now: number): void {
+    const bot = player.bot;
+    const match = this.match;
+    if (!bot || !match || match.seats[player.seat]?.forfeited) return;
+    player.input = bot.decide(botViewOf(this.config.rules, match, player.seat, this.history.at(-1) ?? null));
+    player.confirmed = false;
+    const { botConfirmMinMs: min, botConfirmMaxMs: max } = this.config;
+    player.botConfirmAt = now + min + Math.floor(this.rng() * Math.max(0, max - min));
+  }
+
+  /** 受付の始まり：途中参加の人をBotの席に座らせ、Botに決めさせる */
+  private beginAccepting(now: number): void {
+    while (this.joining.length > 0) {
+      const bots = this.players.filter((p) => p.bot);
+      const seatOwner = bots[Math.floor(this.rng() * bots.length)];
+      const id = this.joining.shift();
+      if (!seatOwner || id === undefined) break;
+      seatOwner.id = id;
+      seatOwner.bot = null;
+      seatOwner.botConfirmAt = null;
+      seatOwner.connected = true;
+      seatOwner.input = null;
+      seatOwner.confirmed = false;
+      seatOwner.moneyChecksLeft = this.config.moneyChecksPerMatch;
+    }
+    for (const p of this.players) if (p.bot) this.prepareBot(p, now);
   }
 
   /** 退室・切断。待機中なら部屋から外し、試合中なら離席中として扱う */
@@ -186,6 +336,7 @@ export class Room {
     this.match = newMatch(this.config.rules, this.config.players);
     this.phase = "playing";
     this.deadline = now + this.config.thinkMs;
+    this.beginAccepting(now);
   }
 
   private playing(id: string): Result<{ player: Player; match: MatchState }> {
@@ -241,6 +392,19 @@ export class Room {
     if (this.stage === "accepting" && this.deadline !== null) {
       const match = this.match;
       const active = this.players.filter((p) => !match.seats[p.seat]?.forfeited);
+      // 人間が全員確定したら、Botも少しあとに確定する（Botが早期進行を止めないように）
+      const humans = active.filter((p) => !p.bot);
+      if (humans.length > 0 && humans.every((p) => p.confirmed)) {
+        for (const p of active) {
+          if (p.bot && !p.confirmed && p.botConfirmAt !== null) p.botConfirmAt = Math.min(p.botConfirmAt, now + this.config.botQuickMs);
+        }
+      }
+      for (const p of active) {
+        if (p.bot && !p.confirmed && p.botConfirmAt !== null && now >= p.botConfirmAt) {
+          p.confirmed = true;
+          changed = true;
+        }
+      }
       const allConfirmed = active.length > 0 && active.every((p) => p.confirmed);
       if (allConfirmed || now >= this.deadline) {
         this.close(now);
@@ -257,6 +421,15 @@ export class Room {
   /** 締め切り：出資を確定して計算はしておくが、結果は表示の時刻まで出さない */
   private close(now: number): void {
     if (!this.match) return;
+    // 練習試合：このまま締め切ると棄権になる人は、先にBotへ引き継ぐ（練習では棄権にしない）
+    if (this.kind === "practice") {
+      const limit = this.config.rules.absentForfeitGames;
+      for (const p of this.players) {
+        const seat = this.match.seats[p.seat];
+        if (p.bot || p.input !== null || !seat || seat.forfeited) continue;
+        if (seat.absentStreak + 1 >= limit) this.handToBot(p, now);
+      }
+    }
     const inputs: Contribution[] = this.players.map((p) => p.input);
     this.pending = resolveGame(this.config.rules, this.match, inputs);
     for (const p of this.players) {
@@ -288,16 +461,20 @@ export class Room {
       }).fee;
     } else {
       this.deadline = at + this.config.thinkMs;
+      this.beginAccepting(at);
     }
   }
 
   /** 参加者ごとの画面に出す情報 */
   viewFor(id: string): Result<RoomView> {
+    if (this.joining.includes(id)) {
+      return ok({ phase: "waiting", joined: this.humanIds().length, players: this.config.players, joiningNextGame: true });
+    }
     if (this.phase === "waiting") {
       if (!this.players.some((p) => p.id === id)) return err("この部屋の参加者ではありません");
       return ok({ phase: "waiting", joined: this.players.length, players: this.config.players });
     }
-    const player = this.players.find((p) => p.id === id);
+    const player = this.players.find((p) => p.id === id && !p.bot);
     const match = this.match;
     if (!player || !match) return err("この部屋の参加者ではありません");
     const mySeat = match.seats[player.seat];
@@ -319,6 +496,7 @@ export class Room {
 
     return ok({
       phase: this.phase,
+      kind: this.kind,
       stage: this.stage,
       revealAt: this.revealAt,
       you: {
@@ -342,6 +520,7 @@ export class Room {
         connected: p.connected,
         confirmed: p.confirmed,
         forfeited: match.seats[p.seat]?.forfeited ?? false,
+        bot: p.bot !== null,
       })),
       last:
         lastResult && lastMine
@@ -363,7 +542,7 @@ export class Room {
    * 参加者に見せるのは伏せ字の後の文章だけ。元の文章は運営用に残す
    */
   sendChat(id: string, raw: string, now: number): Result<ChatMessage> {
-    const player = this.players.find((p) => p.id === id);
+    const player = this.players.find((p) => p.id === id && !p.bot);
     if (!player) return err("この部屋の参加者ではありません");
     if (this.phase === "waiting") return err("試合が始まってから話せます");
     const cleaned = cleanChatText(raw, this.config.chat);
@@ -385,10 +564,10 @@ export class Room {
     return this.chatLog;
   }
 
-  /** 席の割り当て（試合が始まってから） */
-  seatAssignments(): { playerId: string; seat: number }[] {
+  /** 席の割り当て（試合が始まってから）。Botの席も含む */
+  seatAssignments(): { playerId: string; seat: number; bot: boolean }[] {
     if (this.phase === "waiting") return [];
-    return this.players.map((p) => ({ playerId: p.id, seat: p.seat }));
+    return this.players.map((p) => ({ playerId: p.id, seat: p.seat, bot: p.bot !== null }));
   }
 
   /** 試合の結果のまとめ。試合が始まる前は null。途中なら、その時点まで */
@@ -396,7 +575,7 @@ export class Room {
     const match = this.match;
     if (!match) return null;
     return {
-      seats: this.players.map((p) => ({ playerId: p.id, seat: p.seat, money: match.seats[p.seat]?.money ?? 0 })),
+      seats: this.players.map((p) => ({ playerId: p.id, seat: p.seat, money: match.seats[p.seat]?.money ?? 0, bot: p.bot !== null })),
       draw: match.draw,
       bonusTotalYen: match.bonusTotalYen,
       remainderYen: match.remainderYen,
@@ -404,8 +583,17 @@ export class Room {
     };
   }
 
-  /** 部屋にいる参加者の id */
+  /** 部屋にいる人間の id（途中参加を待っている人を含む。Botは含まない） */
   playerIds(): string[] {
-    return this.players.map((p) => p.id);
+    return [...this.humanIds(), ...this.joining];
   }
+
+  /** 席に座っている人間の id */
+  humanIds(): string[] {
+    return this.players.filter((p) => !p.bot).map((p) => p.id);
+  }
+}
+
+function newPlayer(id: string): Player {
+  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, bot: null, botConfirmAt: null };
 }

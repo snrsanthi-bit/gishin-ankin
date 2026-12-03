@@ -68,6 +68,8 @@ const hub = new Hub({
     checkEntry: (accountId) => lives.checkEntry(accountId),
     startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
     finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+    finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
   },
 });
