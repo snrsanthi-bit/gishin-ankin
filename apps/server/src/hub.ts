@@ -7,7 +7,7 @@
  * - 状態が変わったら、その部屋の全員に、それぞれの見え方で画面情報を送る
  * - 人生のお金（life）があれば、入室前に入れるか確かめ、試合の開始・終了でお金を動かす。
  *   お金の処理（DB）は非同期で、試合の進行（部屋）は止めない。life がなければ今までどおりお金は動かない
- * - 60秒待ってもそろわなければ、練習試合を勧める。練習試合では空いた席にBotが座り、お金は動かない
+ * - 待っている間は、いつでも練習試合で遊べる。練習試合では空いた席にBotが座り、お金は動かない
  *   （設計_epic-practice 3章）。練習中も本番の待ち行列には並んだまま
  */
 import { randomUUID } from "node:crypto";
@@ -38,8 +38,6 @@ export type HubOptions = {
   seed?: number;
   life?: LifeGate;
   newMatchId?: () => string;
-  /** 練習試合を勧めるまでの待ち時間（ミリ秒）。開発仕様の MATCH_WAIT_SEC */
-  matchWaitMs?: number;
   /** 練習試合が終わってから、次の練習試合を始めるまで（結果を見る時間） */
   practiceNextMs?: number;
   /** 本番の誘いの返事を待つ時間（設計_epic-practice の INVITE_SEC） */
@@ -54,14 +52,7 @@ type Invite = {
   deadline: number;
 };
 
-type QueueEntry = {
-  id: string;
-  since: number;
-  /** 練習試合の誘い（練習試合で遊ぶ／待ち続ける）を出したか */
-  asked: boolean;
-  /** 待ち続けを選んだか */
-  keptWaiting: boolean;
-};
+type QueueEntry = { id: string; since: number };
 
 export class Hub {
   private readonly roomConfig: RoomConfig;
@@ -70,7 +61,6 @@ export class Hub {
   private readonly roomOf = new Map<string, Room>();
   /** 本番の待ち行列（来た順）。並んでいる人は、まだ部屋に入っていない */
   private queue: QueueEntry[] = [];
-  private readonly matchWaitMs: number;
   private readonly practiceNextMs: number;
   private readonly inviteMs: number;
   private invites: Invite[] = [];
@@ -95,7 +85,6 @@ export class Hub {
     this.seed = options.seed ?? Math.floor(Math.random() * 1e9);
     this.life = options.life ?? null;
     this.newMatchId = options.newMatchId ?? randomUUID;
-    this.matchWaitMs = options.matchWaitMs ?? 60_000;
     this.practiceNextMs = options.practiceNextMs ?? 10_000;
     this.inviteMs = options.inviteMs ?? 20_000;
   }
@@ -149,11 +138,6 @@ export class Hub {
         return this.requestJoin(conn, id, now);
       case "practice":
         return this.startPracticing(conn, id, now);
-      case "keepWaiting": {
-        const q = this.queue.find((e) => e.id === id);
-        if (q) q.keptWaiting = true;
-        return this.sendQueueState(id, now);
-      }
       case "leaveQueue": {
         if (!this.isQueued(id)) return this.sendQueueState(id, now);
         this.dequeue(id, now);
@@ -273,12 +257,6 @@ export class Hub {
         now,
       );
     }
-    // 待ち始めて一定時間たった人に、練習試合を勧める
-    for (const q of this.queue) {
-      if (q.asked || now - q.since < this.matchWaitMs) continue;
-      q.asked = true;
-      this.sendQueueState(q.id, now);
-    }
     this.cleanup();
   }
 
@@ -316,7 +294,7 @@ export class Hub {
       return;
     }
     // 練習試合中なら、練習を続けたまま並ぶ
-    if (!this.isQueued(id)) this.queue.push({ id, since: now, asked: false, keptWaiting: false });
+    if (!this.isQueued(id)) this.queue.push({ id, since: now });
     this.matchQueue(now);
     this.sendQueueViews(now);
     this.sendQueueState(id, now);
@@ -402,7 +380,7 @@ export class Hub {
     if (current) return send(conn, { type: "error", message: "試合中です" });
     const q = this.queue.find((e) => e.id === id);
     if (!q) return send(conn, { type: "error", message: "先に試合に参加してください" });
-    if (now - q.since < this.matchWaitMs) return send(conn, { type: "error", message: "もう少し待つと練習試合で遊べます" });
+    if (this.inviteOf(id)) return send(conn, { type: "error", message: "4人そろって、返事を待っています" });
 
     const open = this.rooms
       .filter((r) => r.kind === "practice" && r.phase === "playing" && r.freeBotSeats() > 0)
@@ -474,14 +452,13 @@ export class Hub {
   private sendQueueState(id: string, now: number): void {
     const q = this.queue.find((e) => e.id === id);
     const practicing = this.roomOf.get(id)?.kind === "practice";
-    let practiceOffer: QueueView["practiceOffer"] = "none";
-    if (q && !practicing && now - q.since >= this.matchWaitMs) practiceOffer = q.keptWaiting ? "available" : "ask";
+    const inviting = this.inviteOf(id) !== undefined;
     const queue: QueueView = {
       queued: q !== undefined,
       since: q?.since ?? null,
       practicing,
-      practiceOffer,
-      inviting: this.inviteOf(id) !== undefined,
+      canPractice: q !== undefined && !practicing && !inviting,
+      inviting,
     };
     for (const c of this.connsOf.get(id) ?? []) send(c, { type: "queue", queue });
   }

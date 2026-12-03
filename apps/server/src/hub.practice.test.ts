@@ -34,7 +34,7 @@ function setupConn(hub: Hub, id: string): FakeConn {
 }
 
 function setup() {
-  const hub = new Hub({ seed: 1, roomConfig: CFG, matchWaitMs: WAIT, practiceNextMs: NEXT });
+  const hub = new Hub({ seed: 1, roomConfig: CFG, practiceNextMs: NEXT });
   const conn = (id: string) => {
     const c = new FakeConn(id);
     hub.attach(c, id);
@@ -54,21 +54,15 @@ function setup() {
   return { hub, conn, send, matchView, run };
 }
 
-test("60秒待つと練習試合を勧める。それより前は練習試合に入れない", () => {
-  const { hub, conn, send } = setup();
+test("待っている間は、すぐに練習試合で遊べる。待っていなければ遊べない", () => {
+  const { conn, send } = setup();
   const a = conn("a");
+  send(a, { type: "practice" }, 0);
+  assert.match(a.last("error")?.message ?? "", /先に試合に参加/);
   send(a, { type: "join" }, 0);
-  assert.deepEqual(a.last("queue")?.queue, { queued: true, since: 0, practicing: false, practiceOffer: "none", inviting: false });
-  send(a, { type: "practice" }, 1000);
-  assert.match(a.last("error")?.message ?? "", /もう少し待つと/);
-
-  hub.tick(WAIT - 1);
-  assert.equal(a.last("queue")?.queue.practiceOffer, "none");
-  hub.tick(WAIT);
-  assert.equal(a.last("queue")?.queue.practiceOffer, "ask");
-
-  send(a, { type: "keepWaiting" }, WAIT);
-  assert.equal(a.last("queue")?.queue.practiceOffer, "available");
+  assert.deepEqual(a.last("queue")?.queue, { queued: true, since: 0, practicing: false, canPractice: true, inviting: false });
+  send(a, { type: "practice" }, 1);
+  assert.equal(a.last("queue")?.queue.canPractice, false, "練習中");
 });
 
 test("練習試合で遊ぶ：Bot3人と始まり、本番の待ち行列には並んだまま", () => {
@@ -80,7 +74,7 @@ test("練習試合で遊ぶ：Bot3人と始まり、本番の待ち行列には�
   const v = matchView(a);
   assert.equal(v.kind, "practice");
   assert.equal(v.seats.filter((s) => s.bot).length, 3);
-  assert.deepEqual(a.last("queue")?.queue, { queued: true, since: 0, practicing: true, practiceOffer: "none", inviting: false });
+  assert.deepEqual(a.last("queue")?.queue, { queued: true, since: 0, practicing: true, canPractice: false, inviting: false });
   assert.equal(hub.isQueued("a"), true);
   assert.equal(hub.isPlaying("a"), false, "練習試合はリロードで戻す対象ではない");
 });
@@ -173,7 +167,7 @@ test("誘いを断ったら、その人は待ち行列から外れて練習を�
   const { hub, a, others, send, matchView } = invited();
   send(a, { type: "invite", accept: false }, WAIT + 2);
   assert.equal(a.last("inviteClosed")?.result, "removed");
-  assert.deepEqual(a.last("queue")?.queue, { queued: false, since: null, practicing: true, practiceOffer: "none", inviting: false });
+  assert.deepEqual(a.last("queue")?.queue, { queued: false, since: null, practicing: true, canPractice: false, inviting: false });
   assert.equal(matchView(a).kind, "practice");
   for (const c of others) {
     assert.equal(c.last("inviteClosed")?.result, "returned");

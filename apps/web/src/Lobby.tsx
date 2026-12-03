@@ -27,7 +27,6 @@ export function Lobby(props: {
   onStart: () => void;
   onCancel: () => void;
   onPractice: () => void;
-  onKeepWaiting: () => void;
   onLogout: () => void;
 }) {
   const { life } = props;
@@ -46,7 +45,6 @@ export function Lobby(props: {
         onStart={props.onStart}
         onCancel={props.onCancel}
         onPractice={props.onPractice}
-        onKeepWaiting={props.onKeepWaiting}
       />
     </main>
   );
@@ -109,10 +107,8 @@ function JoinBar(props: {
   onStart: () => void;
   onCancel: () => void;
   onPractice: () => void;
-  onKeepWaiting: () => void;
 }) {
   const { life, searching } = props;
-  const offer = props.queue?.practiceOffer ?? "none";
   const [confirming, setConfirming] = useState(false);
   const since = useRef<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -132,18 +128,7 @@ function JoinBar(props: {
     <footer className="room-bar">
       {props.error && <p className="room-error">{props.error}</p>}
       <div className="bar-panel">
-        {searching && offer === "ask" && !props.queue?.inviting ? (
-          <>
-            <div className="bar-text">
-              <span className="bar-label">まだ4人そろいません</span>
-              <span className="bar-sub">待っている間、Botと練習試合で遊べます（お金は動きません）。本番の順番はそのままです</span>
-            </div>
-            <button onClick={props.onKeepWaiting}>待ち続ける</button>
-            <button className="primary" onClick={props.onPractice}>
-              練習試合で遊ぶ
-            </button>
-          </>
-        ) : searching ? (
+        {searching ? (
           <>
             <div className="bar-text">
               <span className="bar-label">
@@ -158,7 +143,11 @@ function JoinBar(props: {
                 <span className="bar-elapsed">{elapsed(now - (since.current ?? now))}</span>
               </span>
             </div>
-            {offer === "available" && !props.queue?.inviting && <button onClick={props.onPractice}>練習試合で遊ぶ</button>}
+            {props.queue?.canPractice && (
+              <button onClick={props.onPractice} title="待っている間、Botと練習できます（お金は動きません）。本番の順番はそのままです">
+                練習試合で遊ぶ
+              </button>
+            )}
             <button onClick={props.onCancel}>やめる</button>
           </>
         ) : confirming ? (
