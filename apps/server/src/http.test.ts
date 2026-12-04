@@ -8,6 +8,7 @@ import { after, before, describe, test } from "node:test";
 import { AuthService } from "./auth/auth.ts";
 import { DiscordOAuth } from "./auth/discord.ts";
 import { DEFAULT_CONFIG } from "@gishin-ankin/rules";
+import { ProfileService } from "./life/profile.ts";
 import { LifeService } from "./life/service.ts";
 import { createHttpHandler, originAllowed } from "./http.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -219,7 +220,8 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
   const store = new MemoryStore();
   const auth = new AuthService(store);
   const lives = new LifeService(store, DEFAULT_CONFIG);
-  const server = createServer(createHttpHandler({ auth, devLogin: true, secureCookie: false, lives }));
+  const profiles = new ProfileService(store);
+  const server = createServer(createHttpHandler({ auth, devLogin: true, secureCookie: false, lives, profiles }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
@@ -250,6 +252,14 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
     assert.deepEqual([oreLife.cash, oreLife.ores.length], [214, 1]);
     const sold = await postJson(`${base}/api/ores/sell`, { oreId: oreLife.ores[0]?.id }, cookie);
     assert.equal(((await sold.json()) as { life: { cash: number } }).life.cash, 237);
+
+    // プロフィールと牌譜（本人だけ）
+    const profile = await fetch(`${base}/api/profile`, { headers: { cookie } });
+    assert.equal(((await profile.json()) as { profile: { netWorth: number } }).profile.netWorth, 237);
+    const records = await fetch(`${base}/api/records`, { headers: { cookie } });
+    assert.deepEqual(((await records.json()) as { records: unknown[] }).records, []);
+    assert.equal((await fetch(`${base}/api/records/nope`, { headers: { cookie } })).status, 404);
+    assert.equal((await fetch(`${base}/api/profile`)).status, 401);
   } finally {
     server.close();
   }

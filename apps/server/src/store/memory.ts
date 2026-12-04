@@ -185,6 +185,14 @@ class MemoryTx implements Tx {
     this.s.ores.set(ore.id, copy(ore));
   }
 
+  async listAllOwnedOres(): Promise<Ore[]> {
+    return [...this.s.ores.values()].filter((o) => o.state === "owned").map(copy);
+  }
+
+  async listAliveLives(): Promise<Life[]> {
+    return [...this.s.lives.values()].filter((l) => l.status === "alive").map(copy);
+  }
+
   async listOwnedOres(lifeId: string): Promise<Ore[]> {
     return [...this.s.ores.values()]
       .filter((o) => o.state === "owned" && o.lifeId === lifeId)
@@ -344,6 +352,14 @@ class MemoryTx implements Tx {
       if (seat.settlement !== null && seat.lifeId === null) throw new StoreConflictError("match_seats_check2");
       this.s.seats.set(seatKey(seat.matchId, seat.seat), copy(seat));
     }
+  }
+
+  async listSeatsOfLife(lifeId: string): Promise<MatchSeat[]> {
+    const started = (s: MatchSeat) => this.s.matches.get(s.matchId)?.startedAt.getTime() ?? 0;
+    return [...this.s.seats.values()]
+      .filter((s) => s.lifeId === lifeId)
+      .sort((a, b) => started(a) - started(b) || a.matchId.localeCompare(b.matchId))
+      .map(copy);
   }
 
   async getSeats(matchId: string): Promise<MatchSeat[]> {

@@ -24,6 +24,7 @@ import { DiscordOAuth, discordConfigFromEnv } from "./auth/discord.ts";
 import { Hub, type Conn } from "./hub.ts";
 import { Archive } from "./life/archive.ts";
 import { LifeService } from "./life/service.ts";
+import { ProfileService } from "./life/profile.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -56,6 +57,7 @@ const discordConfig = discordConfigFromEnv(env);
 const discord = discordConfig ? new DiscordOAuth(discordConfig) : null;
 
 const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
+const profiles = new ProfileService(store);
 const archive = new Archive(store);
 
 // 前回止まったときに終わっていなかった試合を無効にし、入場前の状態に戻す
@@ -85,6 +87,7 @@ const server = createServer(
     discord,
     secureCookie,
     lives,
+    profiles,
     isPlaying: (accountId) => hub.isPlaying(accountId),
   }),
 );
