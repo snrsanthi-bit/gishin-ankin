@@ -12,6 +12,7 @@
  *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
  *   POST /api/items          通販で持ち物を買う { item }
  *   GET  /api/profile        プロフィール（鏡）
+ *   GET  /api/trajectory     人生の軌跡（人生が終わったときだけ。新しい人生を始めたら見られない）
  *   GET  /api/records        牌譜の一覧（手帳）。今の人生で終えた試合
  *   GET  /api/records/:id    牌譜（1試合）
  *   POST /api/ores/buy       鉱石を買う { kind }
@@ -89,7 +90,10 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         });
       }
 
-      if (method === "GET" && (path === "/api/profile" || path === "/api/records" || path.startsWith("/api/records/"))) {
+      if (
+        method === "GET" &&
+        (path === "/api/profile" || path === "/api/trajectory" || path === "/api/records" || path.startsWith("/api/records/"))
+      ) {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
         const p = options.profiles;
@@ -97,6 +101,10 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         if (path === "/api/profile") {
           const profile = await p.profile(account.id);
           return profile ? json(res, 200, { profile }) : json(res, 404, { error: "人生が終わっています" });
+        }
+        if (path === "/api/trajectory") {
+          const trajectory = await p.trajectory(account.id);
+          return trajectory ? json(res, 200, { trajectory }) : json(res, 404, { error: "人生はまだ続いています" });
         }
         if (path === "/api/records") {
           const records = await p.records(account.id);

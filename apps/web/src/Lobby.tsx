@@ -9,6 +9,7 @@ import type {
   RecordDetailView,
   RecordSummaryView,
   SettlementView,
+  TrajectoryView,
 } from "@gishin-ankin/server/protocol";
 import { borrowFor, elapsed, feeBreakdown, man, seatLabel, signedMan, skyStage, type SkyStage } from "./format.ts";
 import type { Me } from "./useAuth.ts";
@@ -453,15 +454,21 @@ function RoomArt() {
 }
 
 /** 人生が終わった */
+/**
+ * 人生終了と、人生の軌跡（決定事項10章）。記録を消す前に1回だけ見せる。
+ * 「新しい人生を始める」を押すと、この人生の記録（プロフィール・牌譜・持ち物）は見られなくなる
+ */
 export function LifeEnded(props: { life: LifeView; error: string | null; onNewLife: () => void; onLogout: () => void }) {
   const { life } = props;
+  const { data: t } = useFetched<TrajectoryView>("/api/trajectory", "trajectory");
+  const [sure, setSure] = useState(false);
   return (
     <main className="screen center life-ended">
       <h1 className="logo">人生終了</h1>
       <p className="lead">次の参加費を払えなくなりました</p>
       <dl className="life-detail">
-        <dt>生き延びた試合</dt>
-        <dd>{life.matchesPlayed}試合</dd>
+        <dt>生き延びた日数</dt>
+        <dd>{life.matchesPlayed}日</dd>
         <dt>最後の人生所持金</dt>
         <dd>{life.cash}万</dd>
         <dt>最後の借金</dt>
@@ -469,10 +476,44 @@ export function LifeEnded(props: { life: LifeView; error: string | null; onNewLi
         <dt>払えなかった参加費</dt>
         <dd>{life.nextFee}万</dd>
       </dl>
+      {t && (
+        <section className="trajectory" aria-label="人生の軌跡">
+          <h2 className="trajectory-title">この人生の軌跡</h2>
+          <NetWorthChart history={t.history} />
+          <dl className="life-detail">
+            <dt>最高の純資産</dt>
+            <dd>{t.bestNetWorth}万</dd>
+            <dt>試合で持ち帰った最高額</dt>
+            <dd>{t.bestMoneyOut}万</dd>
+            <dt>Draw</dt>
+            <dd>{t.draws}回</dd>
+            <dt>裏切られても信じた</dt>
+            <dd>{t.keptFaith}回</dd>
+          </dl>
+          {t.achievements.some((a) => a.done) && (
+            <ul className="achievements">
+              {t.achievements
+                .filter((a) => a.done)
+                .map((a) => (
+                  <li key={a.id} className="done">
+                    ★ {a.name}
+                  </li>
+                ))}
+            </ul>
+          )}
+          {t.items.length > 0 && <p className="hint">差し押さえられた物：{t.items.join("・")}（持っていた鉱石も）</p>}
+        </section>
+      )}
       {props.error && <p className="hint error-text">{props.error}</p>}
-      <button className="primary big" onClick={props.onNewLife}>
-        新しい人生を始める
-      </button>
+      {sure ? (
+        <button className="primary big" onClick={props.onNewLife}>
+          この人生の記録を消して、新しい人生を始める
+        </button>
+      ) : (
+        <button className="primary big" onClick={() => setSure(true)}>
+          新しい人生を始める
+        </button>
+      )}
       <button className="small" onClick={props.onLogout}>
         ログアウト
       </button>
@@ -890,5 +931,61 @@ function RecordDetail({ matchId }: { matchId: string }) {
         })}
       </tbody>
     </table>
+  );
+}
+
+/**
+ * 純資産（現金 − 借金）の推移。1系列なので凡例は出さず、見出しで名前を出す。
+ * 点に触れると、何日目にいくらだったかを出す。0の線を引く（借金のほうが多い日が分かるように）
+ */
+function NetWorthChart({ history }: { history: { at: string; netWorth: number }[] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (history.length === 0) return <p className="hint">試合の記録がありません。</p>;
+  const W = 480;
+  const H = 160;
+  const pad = { l: 44, r: 12, t: 12, b: 22 };
+  const values = history.map((h) => h.netWorth);
+  const lo = Math.min(0, ...values);
+  const hi = Math.max(0, ...values, 1);
+  const x = (i: number) => pad.l + (history.length === 1 ? (W - pad.l - pad.r) / 2 : (i * (W - pad.l - pad.r)) / (history.length - 1));
+  const y = (v: number) => pad.t + ((hi - v) * (H - pad.t - pad.b)) / (hi - lo);
+  const points = history.map((h, i) => `${x(i)},${y(h.netWorth)}`).join(" ");
+  const shown = hover === null ? null : history[hover];
+  return (
+    <figure className="networth">
+      <figcaption>純資産の推移（現金 − 借金、万円）</figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`純資産の推移：${values.join("、")}万`} onMouseLeave={() => setHover(null)}>
+        <line className="nw-zero" x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} />
+        <text className="nw-axis" x={pad.l - 6} y={y(hi) + 4} textAnchor="end">
+          {hi}
+        </text>
+        <text className="nw-axis" x={pad.l - 6} y={y(0) + 4} textAnchor="end">
+          0
+        </text>
+        {lo < 0 && (
+          <text className="nw-axis" x={pad.l - 6} y={y(lo) + 4} textAnchor="end">
+            {lo}
+          </text>
+        )}
+        <text className="nw-axis" x={x(0)} y={H - 4} textAnchor="middle">
+          1日目
+        </text>
+        {history.length > 1 && (
+          <text className="nw-axis" x={x(history.length - 1)} y={H - 4} textAnchor="middle">
+            {history.length}日目
+          </text>
+        )}
+        <polyline className="nw-line" points={points} />
+        {history.map((h, i) => (
+          <g key={i} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0}>
+            <rect className="nw-hit" x={x(i) - 12} y={pad.t} width={24} height={H - pad.t - pad.b} />
+            <circle className={hover === i ? "nw-dot on" : "nw-dot"} cx={x(i)} cy={y(h.netWorth)} r={hover === i ? 5 : 3} />
+          </g>
+        ))}
+      </svg>
+      <p className="nw-tip" aria-live="polite">
+        {shown && hover !== null ? `${hover + 1}日目：${shown.netWorth}万` : "\u00a0"}
+      </p>
+    </figure>
   );
 }

@@ -86,6 +86,23 @@ describe("ProfileService", () => {
     assert.equal(await profiles.record("a", "nope"), null);
   });
 
+  test("人生の軌跡：人生が終わったときだけ見られ、新しい人生を始めたら見られない", async () => {
+    assert.equal(await profiles.trajectory("a"), null, "生きている間は見られない");
+    await lives.buyItem("a", "cat", T0);
+    await lives.startMatch("m1", "real", seatsOf(), T0);
+    const life = await store.tx((tx) => tx.findAliveLife("a"));
+    assert.ok(life);
+    await store.tx((tx) => tx.updateLife({ ...life, cash: 0, debt: 500 }));
+    await lives.finishMatch("m1", summary([0, 100, 100, 100]), T0);
+    const t = await profiles.trajectory("a");
+    assert.ok(t);
+    assert.equal(t.days, 1);
+    assert.deepEqual(t.items, ["鏡", "猫"]);
+    assert.deepEqual(t.final, { cash: 0, debt: 550, nextFee: 100 });
+    await lives.startNewLifeView("a", T0);
+    assert.equal(await profiles.trajectory("a"), null);
+  });
+
   test("人生が終わったら見られない", async () => {
     const life = await store.tx((tx) => tx.findAliveLife("a"));
     assert.ok(life);
