@@ -176,6 +176,54 @@ export function storeContract(name: string, factory: StoreFactory): void {
         );
       });
 
+      test("鉱石：在庫から取り出して持ち、差し押さえられる。相場と取引の相場を書ける", async () => {
+        await seed(1);
+        const t = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s));
+        const stock = (id: string, kind: string, s: number) => ({
+          id,
+          kind,
+          state: "stock" as const,
+          lifeId: null,
+          paid: null,
+          collateral: null,
+          boughtAt: null,
+          minedAt: t(s),
+        });
+        await store.tx(async (tx) => {
+          await tx.createOre(stock("o2", "gold", 2));
+          await tx.createOre(stock("o1", "gold", 1));
+          await tx.createOre(stock("o3", "copper", 3));
+        });
+        assert.equal(await store.tx((tx) => tx.countOres("stock", "gold")), 2);
+        const taken = await store.tx(async (tx) => {
+          const ore = await tx.takeOre("stock", "gold");
+          assert.ok(ore);
+          await tx.updateOre({ ...ore, state: "owned", lifeId: "life-1", paid: 120, collateral: 144, boughtAt: t(5) });
+          return ore.id;
+        });
+        assert.equal(taken, "o1", "古い順に取り出す");
+        const owned = await store.tx((tx) => tx.listOwnedOres("life-1"));
+        assert.deepEqual(owned.map((o) => [o.id, o.paid, o.collateral]), [["o1", 120, 144]]);
+        await assert.rejects(
+          store.tx((tx) => tx.updateOre({ ...stock("o2", "gold", 2), state: "owned" })),
+          conflict,
+          "持っている鉱石には人生と値段が要る",
+        );
+        assert.equal(await store.tx((tx) => tx.seizeOres("life-1")), 1);
+        assert.equal(await store.tx((tx) => tx.countOres("seized", "gold")), 1);
+        assert.deepEqual(await store.tx((tx) => tx.listOwnedOres("life-1")), []);
+
+        await store.tx(async (tx) => {
+          await tx.saveMarket({ kind: "gold", price: 100, seizedCreditMilli: 0, updatedAt: t(1) });
+          await tx.saveMarket({ kind: "gold", price: 90, seizedCreditMilli: 500, updatedAt: t(2) });
+          await tx.setQuote("life-1", new Map([["gold", 90], ["copper", 25]]));
+        });
+        const market = await store.tx((tx) => tx.listMarket());
+        assert.deepEqual(market.map((m) => [m.kind, m.price, m.seizedCreditMilli]), [["gold", 90, 500]]);
+        const quote = await store.tx((tx) => tx.getQuote("life-1"));
+        assert.deepEqual([quote.get("gold"), quote.get("copper")], [90, 25]);
+      });
+
       test("生存中の人生は、1アカウントにつき1つだけ", async () => {
         await seed(1);
         await assert.rejects(

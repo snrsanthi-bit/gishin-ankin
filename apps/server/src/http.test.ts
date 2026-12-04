@@ -242,6 +242,14 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
     const twice = await postJson(`${base}/api/items`, { item: "chair" }, cookie);
     assert.equal(twice.status, 409);
     assert.equal((await postJson(`${base}/api/items`, { item: "chair" })).status, 401);
+
+    // 鉱石：買って、売る
+    const ore = await postJson(`${base}/api/ores/buy`, { kind: "copper" }, cookie);
+    assert.equal(ore.status, 200);
+    const oreLife = ((await ore.json()) as { life: { cash: number; ores: { id: string }[] } }).life;
+    assert.deepEqual([oreLife.cash, oreLife.ores.length], [214, 1]);
+    const sold = await postJson(`${base}/api/ores/sell`, { oreId: oreLife.ores[0]?.id }, cookie);
+    assert.equal(((await sold.json()) as { life: { cash: number } }).life.cash, 237);
   } finally {
     server.close();
   }

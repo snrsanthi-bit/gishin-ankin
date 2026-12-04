@@ -56,7 +56,7 @@ describe("LifeService", () => {
     assert.equal(life.debt, 0);
     assert.equal(life.nextFee, 100);
     assert.equal((await lives.currentLife("a", T0)).id, life.id);
-    const { shop, ...view } = await lives.currentView("a", T0);
+    const { shop, market, ...view } = await lives.currentView("a", T0);
     assert.deepEqual(view, {
       status: "alive",
       cash: 300,
@@ -69,7 +69,18 @@ describe("LifeService", () => {
       matchesPlayed: 0,
       inMatch: false,
       items: ["mirror"],
+      collateral: 0,
+      ores: [],
     });
+    assert.deepEqual(
+      market.map((m) => [m.kind, m.price, m.buy, m.sell, m.stock]),
+      [
+        ["copper", 25, 26, 23, 36],
+        ["silver", 50, 55, 45, 18],
+        ["gold", 100, 120, 80, 6],
+      ],
+      "市場は最初に目標在庫の数だけ在庫を作り、相場は基準価格から始まる",
+    );
     assert.deepEqual(
       shop.map((s) => [s.id, s.owned]),
       [
@@ -79,6 +90,70 @@ describe("LifeService", () => {
         ["cat", false],
       ],
     );
+  });
+
+  describe("鉱石市場", () => {
+    test("買うと現金が減り、担保評価額のぶん借入の上限が上がる。在庫が1個減る", async () => {
+      const r = await lives.buyOre("a", "gold", T0);
+      assert.ok(r.ok);
+      assert.equal(r.life.cash, 180);
+      assert.equal(r.life.collateral, 144);
+      assert.equal(r.life.borrowingCap, 444);
+      assert.deepEqual(
+        r.life.ores.map((o) => [o.kind, o.paid, o.collateral, o.sell]),
+        [["gold", 120, 144, 80]],
+      );
+      assert.equal(r.life.market.find((m) => m.kind === "gold")?.stock, 5);
+    });
+
+    test("売ると代金を受け取り（借金があれば先に返済）、在庫に戻る", async () => {
+      const bought = await lives.buyOre("a", "silver", T0);
+      assert.ok(bought.ok);
+      await setMoney("a", { debt: 20 });
+      const r = await lives.sellOre("a", bought.life.ores[0]?.id, T0);
+      assert.ok(r.ok);
+      // 売値45：20を返済して、25が現金に
+      assert.deepEqual([r.life.cash, r.life.debt, r.life.ores.length], [245 + 25, 0, 0]);
+      assert.equal(r.life.market.find((m) => m.kind === "silver")?.stock, 18);
+    });
+
+    test("持っていない鉱石は売れない。売っていない種類は買えない。在庫が0なら買えない", async () => {
+      assert.equal((await lives.sellOre("a", "nope", T0)).ok, false);
+      assert.equal((await lives.buyOre("a", "platinum", T0)).ok, false);
+      await setMoney("a", { cash: 10000 });
+      for (let i = 0; i < 6; i++) assert.ok((await lives.buyOre("a", "gold", T0)).ok);
+      assert.deepEqual(await lives.buyOre("a", "gold", T0), { ok: false, error: "在庫がありません" });
+    });
+
+    test("担保があれば、限度額を超えた借金でも次の試合に入れる。担保内は金利が低い", async () => {
+      await lives.buyOre("a", "gold", T0); // 担保 144
+      await setMoney("a", { cash: 0, debt: 340 });
+      assert.equal(await lives.checkEntry("a", T0), null, "340＋100 ≦ 300＋144");
+      await setMoney("a", { cash: 0, debt: 350 });
+      assert.equal(await lives.checkEntry("a", T0), "参加費を払えません", "350＋100 ＞ 300＋144");
+    });
+
+    test("本番が終わると1個採掘され、相場が計算し直される。生き残った人はその相場で取引する", async () => {
+      const l = new LifeService(store, DEFAULT_CONFIG, { newId: () => `x-${++n}`, random: () => 0 });
+      await l.currentView("a", T0);
+      await l.startMatch("m1", "real", seatsOf(), T0);
+      await l.finishMatch("m1", summary([100, 100, 100, 100]), T0);
+      const v = await l.currentView("a", T0);
+      const copper = v.market.find((m) => m.kind === "copper");
+      // 在庫 36 → 37 で、相場 ⌊25×36÷37⌋ ＝ 24
+      assert.deepEqual([copper?.stock, copper?.price], [37, 24]);
+    });
+
+    test("人生が終わると、持っていた鉱石は差し押さえ。少しずつ在庫に戻る", async () => {
+      await lives.buyOre("a", "gold", T0);
+      // 次の参加費を払えない状態で試合を終える
+      await lives.startMatch("m1", "real", seatsOf(), T0);
+      await setMoney("a", { cash: 0, debt: 500 });
+      const out = await lives.finishMatch("m1", summary([0, 100, 100, 100]), T0);
+      assert.equal(out?.get("a")?.lifeEnded, true);
+      const seized = await store.tx((tx) => tx.countOres("seized", "gold"));
+      assert.equal(seized, 1);
+    });
   });
 
   describe("持ち物（通販）", () => {

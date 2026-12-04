@@ -3,6 +3,7 @@
  * 画面（ブラウザ）もこの型を読むので、Node.js の機能を使うファイルを import しない
  */
 import type { ItemDef, ItemId } from "./items.ts";
+import type { OreKind } from "@gishin-ankin/rules";
 
 /** 画面に出す、人生のお金の状態 */
 export type LifeView = {
@@ -23,6 +24,12 @@ export type LifeView = {
   items: ItemId[];
   /** 通販の品ぞろえ。持っている物は owned */
   shop: (ItemDef & { owned: boolean })[];
+  /** 持っている鉱石の担保評価額の合計（万円） */
+  collateral: number;
+  /** 持っている鉱石。sell は今売ったときの値段（取引の相場の売値） */
+  ores: { id: string; kind: OreKind; paid: number; collateral: number; sell: number }[];
+  /** 鉱石市場（取引の相場：自分の試合が終わった時点の相場）。stock は運営の在庫 */
+  market: { kind: OreKind; name: string; price: number; buy: number; sell: number; collateralBp: number; stock: number }[];
 };
 
 /** 試合後の処理の結果（本人にだけ送る） */
