@@ -10,6 +10,7 @@
  *   POST /auth/logout        ログアウト
  *   GET  /api/me             自分のアカウント、試合の途中か、今の人生のお金（初めてなら最初の人生を作る）
  *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
+ *   POST /api/items          通販で持ち物を買う { item }
  *
  * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
  */
@@ -73,7 +74,7 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
       if (method === "GET" && path === "/api/me") {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
-        const life = options.lives ? options.lives.view(await options.lives.currentLife(account.id, now())) : null;
+        const life = options.lives ? await options.lives.currentView(account.id, now()) : null;
         return json(res, 200, {
           account: publicAccount(account),
           playing: options.isPlaying?.(account.id) ?? false,
@@ -87,8 +88,19 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
         if (!options.lives) return json(res, 404, { error: "見つかりません" });
-        const life = await options.lives.startNewLife(account.id, now());
-        return json(res, 200, { life: options.lives.view(life) });
+        return json(res, 200, { life: await options.lives.startNewLifeView(account.id, now()) });
+      }
+
+      if (method === "POST" && path === "/api/items") {
+        const body = await readJson(req);
+        if (!body.ok) return json(res, body.status, { error: body.error });
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        if (!options.lives) return json(res, 404, { error: "見つかりません" });
+        if (options.isPlaying?.(account.id)) return json(res, 409, { error: "試合中は買えません" });
+        const item = typeof body.value === "object" && body.value !== null ? (body.value as { item?: unknown }).item : undefined;
+        const r = await options.lives.buyItem(account.id, item, now());
+        return r.ok ? json(res, 200, { life: r.life }) : json(res, 409, { error: r.error });
       }
 
       if (method === "GET" && path === "/auth/discord") {

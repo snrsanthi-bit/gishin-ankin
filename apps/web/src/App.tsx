@@ -103,6 +103,7 @@ export function App() {
           onCancel={toLobby}
           onPractice={() => g.send({ type: "practice" })}
           onLogout={() => void auth.logout()}
+          onBuy={auth.buyItem}
         />
         {inviteDialog}
       </>

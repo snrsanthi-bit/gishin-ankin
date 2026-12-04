@@ -1256,3 +1256,76 @@ input.invalid {
   font-size: 0.8rem;
   white-space: nowrap;
 }
+
+/* 通販（パソコン） */
+.shop {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, 92vw);
+  padding: 18px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.shop-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.shop-title {
+  font-weight: bold;
+  font-size: 1.1rem;
+}
+.shop-cash {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.shop-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shop-list li {
+  display: grid;
+  grid-template-columns: 4em 1fr auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.shop-list li.owned {
+  opacity: 0.6;
+}
+.shop-name {
+  font-weight: bold;
+}
+.shop-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.shop-price {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+.shop-owned {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.shop-confirm {
+  display: flex;
+  gap: 6px;
+}
+.shop-error {
+  margin: 0;
+  color: var(--bad);
+}
+.shop-foot {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
