@@ -33,7 +33,7 @@ const IDS = ["a", "b", "c", "d"];
 
 async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) {
   const store = new MemoryStore();
-  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
+  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules, { startCash: 300, starterItems: ["mirror"], tutorial: false });
   const archive = new Archive(store);
   await store.tx(async (tx) => {
     for (const id of IDS) await tx.createAccount({ id, discordId: `dev:${id}`, displayName: id, createdAt: new Date(T0) });
@@ -189,4 +189,59 @@ test("練習試合はお金を動かさず、記録（kind = practice）とチ�
   assert.ok(seats.every((s) => s.lifeId === null && s.entry === null));
   const chat = await store.tx((tx) => tx.listChatMessages("m1"));
   assert.deepEqual(chat.map((m) => m.text), ["練習です"]);
+});
+
+test("チュートリアル：参加費を払って台本どおりに遊び、Drawの結果が人生のお金に入る。終わったらロビーへ", async () => {
+  const store = new MemoryStore();
+  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
+  await store.tx((tx) => tx.createAccount({ id: "a", discordId: "dev:a", displayName: "a", createdAt: new Date(T0) }));
+  await lives.currentLife("a", new Date(T0));
+  const hub = new Hub({
+    seed: 1,
+    newMatchId: () => "tut1",
+    roomConfig: { ...DEFAULT_ROOM_CONFIG, revealDelayMs: 0, botQuickMs: 0 },
+    life: {
+      checkEntry: (id) => lives.checkEntry(id),
+      checkTutorial: (id) => lives.checkTutorial(id),
+      startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
+      finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+      startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+      finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
+      saveChat: async () => {},
+    },
+  });
+  const c = new FakeConn("a");
+  hub.attach(c, "a");
+  const send = (msg: object) => hub.handle(c, JSON.stringify(msg), T0);
+
+  await send({ type: "join" });
+  assert.equal(c.last("error")?.message, "先にチュートリアルを遊んでください");
+  await send({ type: "tutorial" });
+  await hub.idle();
+  assert.equal((await store.tx((tx) => tx.findLatestLife("a")))?.cash, 0, "参加費100万を払った");
+
+  for (let g = 0; g < 9; g++) {
+    const v = c.last("view")?.view;
+    assert.ok(v && v.phase === "playing" && v.tutorial);
+    const target = Number(v.tutorial.text.match(/P(\d)/)?.[1]) - 1;
+    if (g === 2) {
+      await send({ type: "checkMoney", seat: target });
+      await send({ type: "proposeVote", on: true });
+      await send({ type: "vote", seat: target });
+    }
+    await send({ type: "input", amount: g === 3 ? 0 : v.you.money });
+    await send({ type: "confirm", confirmed: true });
+    hub.tick(T0 + g + 1);
+  }
+  await hub.idle();
+  const view = c.last("view")?.view;
+  assert.ok(view && view.phase === "finished" && view.finished?.draw);
+  assert.equal(c.last("settlement")?.settlement.cash, 381);
+  assert.equal((await store.tx((tx) => tx.getMatch("tut1")))?.kind, "tutorial");
+
+  await send({ type: "next" });
+  assert.equal(c.inbox.at(-1)?.type, "left", "ロビーへ戻る（本番を探さない）");
+  assert.equal(hub.isQueued("a"), false);
+  await send({ type: "join" });
+  assert.equal(c.last("error")?.message, "先にパソコン（通販）で鏡を買ってください");
 });

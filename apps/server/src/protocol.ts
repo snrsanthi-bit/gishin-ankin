@@ -26,6 +26,8 @@ export type ClientMessage =
   | { type: "next" }
   /** 練習試合で遊ぶ（本番の待ち行列には並んだまま） */
   | { type: "practice" }
+  /** チュートリアルを始める（新しい人生の最初に1回） */
+  | { type: "tutorial" }
   /** 本番の待ち行列から出る（練習していれば、練習だけ続く） */
   | { type: "leaveQueue" }
   /** 練習試合を棄権する（本番では使えない） */
@@ -107,6 +109,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "next" };
     case "practice":
       return { type: "practice" };
+    case "tutorial":
+      return { type: "tutorial" };
     case "leaveQueue":
       return { type: "leaveQueue" };
     case "forfeit":

@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import type { ChatToSave } from "./life/archive.ts";
 import type { SeatPlayer, SettlementView } from "./life/types.ts";
 import { DEFAULT_ROOM_CONFIG, Room, type MatchSummary, type RoomConfig } from "./room.ts";
+import { TUTORIAL_THINK_MS, tutorialRules } from "./tutorial.ts";
 import { parseClientMessage, type QueueView, type ServerMessage } from "./protocol.ts";
 
 export interface Conn {
@@ -24,7 +25,9 @@ export interface Conn {
 export interface LifeGate {
   /** 入れない理由。入れるなら null */
   checkEntry(accountId: string): Promise<string | null>;
-  startMatch(matchId: string, kind: "real", players: readonly SeatPlayer[], now: Date): Promise<void>;
+  /** チュートリアルを始められない理由。始められるなら null */
+  checkTutorial?(accountId: string): Promise<string | null>;
+  startMatch(matchId: string, kind: "real" | "tutorial", players: readonly SeatPlayer[], now: Date): Promise<void>;
   finishMatch(matchId: string, summary: MatchSummary, now: Date): Promise<Map<string, SettlementView> | null>;
   saveChat(chat: ChatToSave): Promise<void>;
   /** 練習試合の記録（お金は動かない。チャットを残すため） */
@@ -97,7 +100,7 @@ export class Hub {
   /** 試合の途中か（リロードしたあと、自動で試合に戻すかどうかに使う） */
   isPlaying(playerId: string): boolean {
     const room = this.roomOf.get(playerId);
-    return room?.kind === "real" && room.phase === "playing";
+    return room !== undefined && room.kind !== "practice" && room.phase === "playing";
   }
 
   get roomCount(): number {
@@ -138,6 +141,8 @@ export class Hub {
         return this.requestJoin(conn, id, now);
       case "practice":
         return this.startPracticing(conn, id, now);
+      case "tutorial":
+        return this.startTutorial(conn, id, now);
       case "leaveQueue": {
         if (!this.isQueued(id)) return this.sendQueueState(id, now);
         this.dequeue(id, now);
@@ -204,6 +209,12 @@ export class Hub {
         if (room.phase !== "finished") return send(conn, { type: "error", message: "試合はまだ終わっていません" });
         if (room.kind === "practice") return; // 次の練習試合は自動で始まる
         this.roomOf.delete(id);
+        // チュートリアルのあとはロビーへ（鏡を買う）。本番のあとは、続けて次の試合を探す
+        if (room.kind === "tutorial") {
+          for (const c of this.connsOf.get(id) ?? []) send(c, { type: "left" });
+          this.cleanup();
+          return;
+        }
         return this.requestJoin(conn, id, now);
       }
       case "forfeit": {
@@ -273,7 +284,7 @@ export class Hub {
   /** 入室の前に、人生のお金で入れるかを確かめる（続いている試合に戻るときは確かめない） */
   private async requestJoin(conn: Conn, id: string, now: number): Promise<void> {
     const current = this.roomOf.get(id);
-    const returning = current !== undefined && current.kind === "real" && current.phase !== "finished";
+    const returning = current !== undefined && current.kind !== "practice" && current.phase !== "finished";
     if (this.life && !returning) {
       await this.finishing.get(id);
       let error: string | null;
@@ -291,12 +302,12 @@ export class Hub {
 
   private join(conn: Conn, id: string, now: number): void {
     let room = this.roomOf.get(id);
-    if (room?.kind === "real" && room.phase === "finished") {
+    if (room && room.kind !== "practice" && room.phase === "finished") {
       this.roomOf.delete(id);
       room = undefined;
     }
     send(conn, { type: "welcome" });
-    if (room?.kind === "real") {
+    if (room && room.kind !== "practice") {
       room.join(id, now); // 入り直し：前回の部屋がまだ続いていれば、同じ席へ戻す
       this.broadcast(room, now);
       this.afterChange(room, now);
@@ -484,6 +495,41 @@ export class Hub {
     }
   }
 
+  /**
+   * チュートリアル：新しい人生の最初に1回。Bot3人と台本どおりに遊ぶ（tutorial.ts）。
+   * 練習試合の例外として、参加費を払い、結果が人生のお金に入る
+   */
+  private async startTutorial(conn: Conn, id: string, now: number): Promise<void> {
+    const current = this.roomOf.get(id);
+    if (current && current.phase !== "finished") {
+      if (current.kind === "tutorial") return this.join(conn, id, now); // 入り直し
+      return send(conn, { type: "error", message: "試合中です" });
+    }
+    if (this.isQueued(id)) return send(conn, { type: "error", message: "試合を探している間は始められません" });
+    if (this.life?.checkTutorial) {
+      let error: string | null;
+      try {
+        error = await this.life.checkTutorial(id);
+      } catch (e) {
+        console.error(e);
+        error = "サーバーで問題が起きました";
+      }
+      if (error) return send(conn, { type: "error", message: error });
+      if (this.playerOf.get(conn) !== id || this.roomOf.has(id)) return; // 確かめている間に切断した・ほかで始めた
+    }
+    const room = new Room(
+      { ...this.roomConfig, rules: tutorialRules(this.roomConfig.rules), thinkMs: TUTORIAL_THINK_MS },
+      this.seed++,
+      "tutorial",
+    );
+    room.startTutorial(id, now);
+    this.rooms.push(room);
+    this.roomOf.set(id, room);
+    send(conn, { type: "welcome" });
+    this.broadcast(room, now);
+    this.afterChange(room, now);
+  }
+
   private createRoom(): Room {
     const room = new Room(this.roomConfig, this.seed++);
     this.rooms.push(room);
@@ -556,9 +602,13 @@ export class Hub {
 
   /** 試合の開始：参加費を払う。払えなければ（入る前の確認のあとで状態が変わったなど）試合を取りやめる */
   private async startLife(life: LifeGate, room: Room, now: number): Promise<boolean> {
-    const players = room.seatAssignments().map((a) => ({ seat: a.seat, accountId: a.playerId }));
+    // チュートリアルのBotの席は、人生のお金と関係ない
+    const players = room
+      .seatAssignments()
+      .filter((a) => !a.bot)
+      .map((a) => ({ seat: a.seat, accountId: a.playerId }));
     try {
-      await life.startMatch(this.matchId(room), "real", players, new Date(now));
+      await life.startMatch(this.matchId(room), room.kind === "tutorial" ? "tutorial" : "real", players, new Date(now));
       return true;
     } catch (error) {
       console.error(error);

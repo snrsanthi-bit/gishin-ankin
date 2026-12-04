@@ -22,6 +22,8 @@ export type LifeView = {
   inMatch: boolean;
   /** 持っている物（決定事項6-1） */
   items: ItemId[];
+  /** チュートリアルの段階：match＝試合をする／mirror＝ロビーで鏡を買う／null＝終わった */
+  tutorial: "match" | "mirror" | null;
   /** 通販の品ぞろえ。持っている物は owned */
   shop: (ItemDef & { owned: boolean })[];
   /** 持っている鉱石の担保評価額の合計（万円） */

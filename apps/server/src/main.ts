@@ -68,6 +68,7 @@ const hub = new Hub({
   roomConfig: { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 },
   life: {
     checkEntry: (accountId) => lives.checkEntry(accountId),
+    checkTutorial: (accountId) => lives.checkTutorial(accountId),
     startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
     finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
     startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
