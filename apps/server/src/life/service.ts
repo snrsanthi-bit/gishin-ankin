@@ -28,15 +28,25 @@ import {
 import type { MatchSummary } from "../room.ts";
 import type { Life, MatchKind, Ore, Tx, Store } from "../store/types.ts";
 import type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
-import { ITEM_CATALOG, STARTER_ITEMS, isItemId, itemDef, type ItemId } from "./items.ts";
+import { ITEM_CATALOG, isItemId, itemDef, type ItemId } from "./items.ts";
 
 export type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
 
-/** チュートリアルができるまでの、新しい人生のスタート資金（万円）。決定：設計_epic-life 2章 */
-export const DEFAULT_START_CASH = 300;
+/**
+ * 人生の初期資金（万円。開発仕様 LIFE_INITIAL_CASH）。チュートリアルの参加費でちょうど0になり、
+ * チュートリアルの結果（と鏡の買い物）で実質的なスタート資金が決まる（「claude/チュートリアル設計.md」）
+ */
+export const DEFAULT_START_CASH = 100;
+
+/** チュートリアルの段階：match＝試合をする／mirror＝ロビーで鏡を買う／null＝終わった */
+export type TutorialStage = "match" | "mirror" | null;
 
 export type LifeServiceOptions = {
   startCash?: number;
+  /** 新しい人生が最初から持っている物 */
+  starterItems?: readonly ItemId[];
+  /** チュートリアルを済ませるまで本番に入れない（false なら、チュートリアルなしで始める） */
+  tutorial?: boolean;
   newId?: () => string;
   market?: MarketConfig;
   /** 採掘する種類を決める乱数（0 以上 1 未満） */
@@ -57,6 +67,8 @@ export class LifeService {
   private readonly newId: () => string;
   private readonly market: MarketConfig;
   private readonly random: () => number;
+  private readonly starterItems: readonly ItemId[];
+  private readonly tutorial: boolean;
 
   constructor(store: Store, rules: RulesConfig, options: LifeServiceOptions = {}) {
     this.store = store;
@@ -65,6 +77,25 @@ export class LifeService {
     this.newId = options.newId ?? randomUUID;
     this.market = options.market ?? DEFAULT_MARKET;
     this.random = options.random ?? Math.random;
+    this.starterItems = options.starterItems ?? [];
+    this.tutorial = options.tutorial ?? true;
+  }
+
+  /** チュートリアルの段階：まだ1試合もしていなければ試合から。終えたら、鏡を買うまで */
+  private tutorialStage(life: Life, items: readonly { item: string }[]): TutorialStage {
+    if (!this.tutorial || life.status !== "alive") return null;
+    if (life.matchesPlayed === 0) return "match";
+    return items.some((i) => i.item === "mirror") ? null : "mirror";
+  }
+
+  /** チュートリアルを始められるか。始められなければ理由 */
+  async checkTutorial(accountId: string, now = new Date()): Promise<string | null> {
+    return this.store.tx(async (tx) => {
+      const life = (await tx.findLatestLife(accountId)) ?? (await this.createLife(tx, accountId, now));
+      if (life.status !== "alive") return "人生が終わっています";
+      if (life.currentMatchId !== null) return "試合中です";
+      return this.tutorialStage(life, await tx.listLifeItems(life.id)) === "match" ? null : "チュートリアルはもう終わっています";
+    });
   }
 
   /** items：その人生が持っている物（listLifeItems の結果）。ore：鉱石と相場（なければ持っていない扱い） */
@@ -85,6 +116,7 @@ export class LifeService {
       matchesPlayed: life.matchesPlayed,
       inMatch: life.currentMatchId !== null,
       items: owned,
+      tutorial: this.tutorialStage(life, items),
       shop: ITEM_CATALOG.map((d) => ({ ...d, owned: owned.includes(d.id) })),
       collateral,
       ores: ores.map((o) => ({
@@ -293,7 +325,7 @@ export class LifeService {
       endedAt: null,
     };
     await tx.createLife(life);
-    for (const item of STARTER_ITEMS) await tx.addLifeItem({ lifeId: life.id, item, price: 0, boughtAt: now });
+    for (const item of this.starterItems) await tx.addLifeItem({ lifeId: life.id, item, price: 0, boughtAt: now });
     return life;
   }
 
@@ -301,6 +333,9 @@ export class LifeService {
   async checkEntry(accountId: string, now = new Date()): Promise<string | null> {
     return this.store.tx(async (tx) => {
       const life = (await tx.findLatestLife(accountId)) ?? (await this.createLife(tx, accountId, now));
+      const stage = this.tutorialStage(life, await tx.listLifeItems(life.id));
+      if (stage === "match") return "先にチュートリアルを遊んでください";
+      if (stage === "mirror") return "先にパソコン（通販）で鏡を買ってください";
       return entryError(this.rules, life, collateralSum(await tx.listOwnedOres(life.id)));
     });
   }

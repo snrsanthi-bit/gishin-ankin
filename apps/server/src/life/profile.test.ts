@@ -43,7 +43,7 @@ describe("ProfileService", () => {
   beforeEach(async () => {
     store = new MemoryStore();
     n = 0;
-    lives = new LifeService(store, DEFAULT_CONFIG, { newId: () => `id-${++n}`, random: () => 0 });
+    lives = new LifeService(store, DEFAULT_CONFIG, { startCash: 300, starterItems: ["mirror"], tutorial: false, newId: () => `id-${++n}`, random: () => 0 });
     profiles = new ProfileService(store);
     await store.tx(async (tx) => {
       for (const id of ACCOUNTS) await tx.createAccount({ id, discordId: `dev:${id}`, displayName: id, createdAt: T0 });

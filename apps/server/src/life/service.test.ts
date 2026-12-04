@@ -31,7 +31,7 @@ describe("LifeService", () => {
   beforeEach(async () => {
     store = new MemoryStore();
     n = 0;
-    lives = new LifeService(store, DEFAULT_CONFIG, { newId: () => `life-${++n}` });
+    lives = new LifeService(store, DEFAULT_CONFIG, { startCash: 300, starterItems: ["mirror"], tutorial: false, newId: () => `life-${++n}` });
     await store.tx(async (tx) => {
       for (const id of ACCOUNTS) await tx.createAccount({ id, discordId: `dev:${id}`, displayName: id, createdAt: T0 });
     });
@@ -69,6 +69,7 @@ describe("LifeService", () => {
       matchesPlayed: 0,
       inMatch: false,
       items: ["mirror"],
+      tutorial: null,
       collateral: 0,
       ores: [],
     });
@@ -90,6 +91,41 @@ describe("LifeService", () => {
         ["cat", false],
       ],
     );
+  });
+
+  describe("チュートリアル（本来の設定：初期資金100万、何も持たずに始まる）", () => {
+    let t: LifeService;
+    beforeEach(() => {
+      t = new LifeService(store, DEFAULT_CONFIG, { newId: () => `t-${++n}`, random: () => 0 });
+    });
+
+    test("新しい人生は100万で、まずチュートリアル。終えたら鏡を買うまで本番に入れない", async () => {
+      const v = await t.currentView("z", T0).catch(() => null);
+      assert.equal(v, null, "アカウントがなければ作れない（前提の確認）");
+      await store.tx((tx) => tx.createAccount({ id: "z", discordId: "dev:z", displayName: "z", createdAt: T0 }));
+      const first = await t.currentView("z", T0);
+      assert.deepEqual([first.cash, first.items, first.tutorial], [100, [], "match"]);
+      assert.equal(await t.checkEntry("z", T0), "先にチュートリアルを遊んでください");
+      assert.equal(await t.checkTutorial("z", T0), null);
+
+      // チュートリアルの試合（参加費100万を払って、Drawで396万を持ち帰る）
+      await t.startMatch("tut", "tutorial", [{ seat: 0, accountId: "z" }], T0);
+      const out = await t.finishMatch(
+        "tut",
+        { seats: [{ playerId: "z", seat: 0, money: 396, bot: false }], draw: true, bonusTotalYen: 0, remainderYen: 0, games: [], votes: [] },
+        T0,
+      );
+      assert.equal(out?.get("z")?.cash, 396);
+      const after = await t.currentView("z", T0);
+      assert.equal(after.tutorial, "mirror");
+      assert.equal(await t.checkTutorial("z", T0), "チュートリアルはもう終わっています");
+      assert.equal(await t.checkEntry("z", T0), "先にパソコン（通販）で鏡を買ってください");
+
+      const bought = await t.buyItem("z", "mirror", T0);
+      assert.ok(bought.ok);
+      assert.deepEqual([bought.life.cash, bought.life.tutorial], [366, null]);
+      assert.equal(await t.checkEntry("z", T0), null);
+    });
   });
 
   describe("鉱石市場", () => {
@@ -134,7 +170,7 @@ describe("LifeService", () => {
     });
 
     test("本番が終わると1個採掘され、相場が計算し直される。生き残った人はその相場で取引する", async () => {
-      const l = new LifeService(store, DEFAULT_CONFIG, { newId: () => `x-${++n}`, random: () => 0 });
+      const l = new LifeService(store, DEFAULT_CONFIG, { startCash: 300, starterItems: ["mirror"], tutorial: false, newId: () => `x-${++n}`, random: () => 0 });
       await l.currentView("a", T0);
       await l.startMatch("m1", "real", seatsOf(), T0);
       await l.finishMatch("m1", summary([100, 100, 100, 100]), T0);

@@ -18,7 +18,7 @@ export type ItemDef = {
 
 /**
  * 通販の品ぞろえ【暫定】（2026-12-04）。手帳は安め、ほかは中くらい（人が増えたら高めにしてもよい）。
- * 鏡はチュートリアルで最初に買う物。チュートリアルができるまでは、新しい人生が最初から持っている
+ * 鏡はチュートリアルの最後に買う物（新しい人生は何も持っていない）
  */
 export const ITEM_CATALOG: readonly ItemDef[] = [
   { id: "mirror", name: "鏡", price: 30, note: "自分の今の人生を映す（プロフィール）" },
@@ -26,9 +26,6 @@ export const ITEM_CATALOG: readonly ItemDef[] = [
   { id: "chair", name: "椅子", price: 60, note: "座り心地のいい椅子" },
   { id: "cat", name: "猫", price: 150, note: "部屋にいてくれる" },
 ];
-
-/** チュートリアルができるまで、新しい人生が最初から持っている物 */
-export const STARTER_ITEMS: readonly ItemId[] = ["mirror"];
 
 export const isItemId = (v: unknown): v is ItemId => typeof v === "string" && (ITEM_IDS as readonly string[]).includes(v);
 export const itemDef = (id: ItemId): ItemDef => ITEM_CATALOG.find((d) => d.id === id) as ItemDef;
