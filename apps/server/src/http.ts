@@ -11,6 +11,9 @@
  *   GET  /api/me             自分のアカウント、試合の途中か、今の人生のお金（初めてなら最初の人生を作る）
  *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
  *   POST /api/items          通販で持ち物を買う { item }
+ *   GET  /api/profile        プロフィール（鏡）
+ *   GET  /api/records        牌譜の一覧（手帳）。今の人生で終えた試合
+ *   GET  /api/records/:id    牌譜（1試合）
  *   POST /api/ores/buy       鉱石を買う { kind }
  *   POST /api/ores/sell      鉱石を売る { oreId }
  *
@@ -29,6 +32,7 @@ import {
 } from "./auth/cookie.ts";
 import type { DiscordOAuth } from "./auth/discord.ts";
 import type { LifeService } from "./life/service.ts";
+import type { ProfileService } from "./life/profile.ts";
 import { serveStatic } from "./static.ts";
 import type { Account } from "./store/types.ts";
 
@@ -49,6 +53,7 @@ export type HttpOptions = {
   isPlaying?: (accountId: string) => boolean;
   /** 人生のお金。なければ /api/me に人生を含めない */
   lives?: LifeService;
+  profiles?: ProfileService;
   now?: () => Date;
 };
 
@@ -82,6 +87,23 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
           playing: options.isPlaying?.(account.id) ?? false,
           life,
         });
+      }
+
+      if (method === "GET" && (path === "/api/profile" || path === "/api/records" || path.startsWith("/api/records/"))) {
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        const p = options.profiles;
+        if (!p) return json(res, 404, { error: "見つかりません" });
+        if (path === "/api/profile") {
+          const profile = await p.profile(account.id);
+          return profile ? json(res, 200, { profile }) : json(res, 404, { error: "人生が終わっています" });
+        }
+        if (path === "/api/records") {
+          const records = await p.records(account.id);
+          return records ? json(res, 200, { records }) : json(res, 404, { error: "人生が終わっています" });
+        }
+        const record = await p.record(account.id, decodeURIComponent(path.slice("/api/records/".length)));
+        return record ? json(res, 200, { record }) : json(res, 404, { error: "見つかりません" });
       }
 
       if (method === "POST" && path === "/api/lives") {

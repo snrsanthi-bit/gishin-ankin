@@ -187,6 +187,8 @@ export interface Tx {
    */
   lockLives(ids: readonly string[]): Promise<Life[]>;
   updateLife(life: Life): Promise<void>;
+  /** 生存中の人生すべて（純資産の順位に使う） */
+  listAliveLives(): Promise<Life[]>;
 
   // 持ち物
   /** 同じ人生が同じ物をすでに持っていれば StoreConflictError */
@@ -199,6 +201,8 @@ export interface Tx {
   updateOre(ore: Ore): Promise<void>;
   /** 人生が持っている鉱石（買った順） */
   listOwnedOres(lifeId: string): Promise<Ore[]>;
+  /** 生存中の人生が持っている鉱石すべて（純資産の順位に使う） */
+  listAllOwnedOres(): Promise<Ore[]>;
   /** その状態・種類の数 */
   countOres(state: OreState, kind: string): Promise<number>;
   /**
@@ -230,6 +234,8 @@ export interface Tx {
   /** 同じ (試合, 席) か (試合, 人生) がすでにあれば StoreConflictError */
   createSeats(seats: readonly MatchSeat[]): Promise<void>;
   getSeats(matchId: string): Promise<MatchSeat[]>;
+  /** その人生が座った席（人生のお金が動いた試合だけ）。試合が始まった順 */
+  listSeatsOfLife(lifeId: string): Promise<MatchSeat[]>;
   setSeatSettlement(matchId: string, seat: number, settlement: SeatSettlement): Promise<void>;
 
   // チャット
