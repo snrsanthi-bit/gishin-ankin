@@ -8,7 +8,7 @@ import type { SettlementView } from "./life/types.ts";
 
 export type { RoomView, SeatView, LastGameView, FinishedView, RoomKind, VoteView } from "./room.ts";
 export type { ChatMessage } from "./chat.ts";
-export type { LifeView, SettlementView, ProfileView, RecordSummaryView, RecordDetailView } from "./life/types.ts";
+export type { LifeView, SettlementView, ProfileView, RecordSummaryView, RecordDetailView, TrajectoryView } from "./life/types.ts";
 export type { ItemId } from "./life/items.ts";
 
 /** 受け付ける生の文字数の上限（整形・文字数チェックの前に、極端に長いものを弾く） */

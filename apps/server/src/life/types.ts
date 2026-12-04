@@ -98,3 +98,13 @@ export type RecordDetailView = {
   allIn: boolean[];
   votes: { game: number; hangedSeat: number | null }[];
 };
+
+/** 人生の軌跡：人生が終わったとき、記録を消す前に1回だけ見せる */
+export type TrajectoryView = Omit<ProfileView, "rank" | "players"> & {
+  startedAt: string;
+  endedAt: string;
+  /** 人生が終わった試合のあと：現金・借金・払えなかった次の参加費 */
+  final: { cash: number; debt: number; nextFee: number };
+  /** 差し押さえられた持ち物の名前 */
+  items: string[];
+};
