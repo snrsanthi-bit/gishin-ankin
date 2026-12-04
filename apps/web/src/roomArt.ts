@@ -41,7 +41,7 @@ export const PHOTO_ROOM = {
     {
       id: "mirror",
       label: "鏡：プロフィール",
-      soon: true,
+      soon: false,
       item: "mirror",
       points: "90,132 218,152 230,168 272,532 194,608 108,608",
       telop: [180, 120],
@@ -63,7 +63,7 @@ export const PHOTO_ROOM = {
     {
       id: "ledger",
       label: "手帳：牌譜",
-      soon: true,
+      soon: false,
       item: "ledger",
       points: "818,560 925,527 1000,556 1050,565 1100,590 1112,608 1080,628 1010,648 940,640 860,600 830,585",
       telop: [965, 515],
@@ -80,7 +80,7 @@ export const PLACEHOLDER_ROOM = {
     {
       id: "mirror",
       label: "鏡：プロフィール",
-      soon: true,
+      soon: false,
       item: "mirror",
       points: "500,300 520,262 580,262 600,300 600,560 500,560",
       telop: [550, 245],

@@ -1352,3 +1352,45 @@ input.invalid {
   margin: 4px 0 0;
   font-weight: bold;
 }
+
+/* 鏡（プロフィール）と手帳（牌譜） */
+.profile-stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.profile-stats dt {
+  color: var(--muted);
+}
+.profile-stats dd {
+  margin: 0;
+}
+.profile-rank {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.achievements {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--muted);
+}
+.achievements .done {
+  color: var(--accent);
+}
+.ledger {
+  width: min(640px, 94vw);
+  max-height: 86vh;
+  overflow: auto;
+}
+.ledger-row {
+  cursor: pointer;
+}
+.ledger-row:hover {
+  border-color: var(--accent);
+}

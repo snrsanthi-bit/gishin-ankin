@@ -2,8 +2,15 @@
  * ロビー（試合と試合の間）：プレイヤーの部屋、参加と待機の帯、人生終了。試合結果のお金の欄もここに置く
  */
 import { useEffect, useRef, useState } from "react";
-import type { LifeView, QueueView, SettlementView } from "@gishin-ankin/server/protocol";
-import { borrowFor, elapsed, feeBreakdown, man, signedMan, skyStage, type SkyStage } from "./format.ts";
+import type {
+  LifeView,
+  ProfileView,
+  QueueView,
+  RecordDetailView,
+  RecordSummaryView,
+  SettlementView,
+} from "@gishin-ankin/server/protocol";
+import { borrowFor, elapsed, feeBreakdown, man, seatLabel, signedMan, skyStage, type SkyStage } from "./format.ts";
 import type { Me } from "./useAuth.ts";
 import type { Status } from "./useGame.ts";
 import { PHOTO_ROOM, PLACEHOLDER_ROOM, ownedItems, type ItemId, type SpotDef, type SpotId } from "./roomArt.ts";
@@ -49,10 +56,12 @@ export function Lobby(props: {
         shelfNote={oreGain === null ? undefined : signedMan(oreGain)}
         onDoor={searching ? undefined : props.onStart}
         onOpen={(id) => {
-          if (id === "pc" || id === "shelf") setOpen(id);
+          if (id === "pc" || id === "shelf" || id === "mirror" || id === "ledger") setOpen(id);
         }}
       />
       {open === "pc" && life && <Shop life={life} onBuy={props.onBuy} onClose={() => setOpen(null)} />}
+      {open === "mirror" && <Profile onClose={() => setOpen(null)} />}
+      {open === "ledger" && <Ledger onClose={() => setOpen(null)} />}
       {open === "shelf" && life && (
         <OreMarket life={life} onBuy={props.onBuyOre} onSell={props.onSellOre} onClose={() => setOpen(null)} />
       )}
@@ -725,5 +734,161 @@ function OreMarket({
         </p>
       </div>
     </div>
+  );
+}
+
+/** 本人だけが見る情報を読む（開いたときに1回）。失敗したら理由 */
+function useFetched<T>(url: string | null, key: string): { data: T | null; error: string | null } {
+  const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null });
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    setState({ data: null, error: null });
+    fetch(url, { credentials: "same-origin" })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!alive) return;
+        if (!res.ok) setState({ data: null, error: typeof body.error === "string" ? body.error : "読めませんでした" });
+        else setState({ data: (body[key] ?? null) as T, error: null });
+      })
+      .catch(() => alive && setState({ data: null, error: "サーバーにつながりません" }));
+    return () => {
+      alive = false;
+    };
+  }, [url, key]);
+  return state;
+}
+
+/** 鏡：プロフィール（決定事項10章）。本人だけが見る、今の人生の記録。人生が終わると消える */
+function Profile({ onClose }: { onClose: () => void }) {
+  const { data: p, error } = useFetched<ProfileView>("/api/profile", "profile");
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="shop profile" role="dialog" aria-label="プロフィール" onClick={(e) => e.stopPropagation()}>
+        <header className="shop-head">
+          <span className="shop-title">鏡</span>
+          <button className="small" onClick={onClose} aria-label="閉じる">
+            ✕
+          </button>
+        </header>
+        {error && <p className="shop-error">{error}</p>}
+        {!p && !error && <p className="shop-foot">読んでいます…</p>}
+        {p && (
+          <>
+            <dl className="profile-stats">
+              <dt title="現金 ＋ 鉱石の時価 − 借金">純資産</dt>
+              <dd>
+                {p.netWorth}万 <span className="profile-rank">（{p.players}人中 {p.rank}位）</span>
+              </dd>
+              <dt>生き延びた日数</dt>
+              <dd>{p.days}日</dd>
+              <dt>最高の純資産</dt>
+              <dd>{p.bestNetWorth}万</dd>
+              <dt>試合で持ち帰った最高額</dt>
+              <dd>{p.bestMoneyOut}万</dd>
+              <dt>Draw</dt>
+              <dd>{p.draws}回</dd>
+              <dt title="全額を出したのに崩れたゲームの次も、全額を出した回数">裏切られても信じた</dt>
+              <dd>{p.keptFaith}回</dd>
+            </dl>
+            <p className="shop-sub">実績</p>
+            <ul className="achievements">
+              {p.achievements.map((a) => (
+                <li key={a.id} className={a.done ? "done" : ""}>
+                  {a.done ? "★" : "☆"} {a.name}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        <p className="shop-foot">あなたにしか見えません。人生が終わると、すべて消えます。</p>
+      </div>
+    </div>
+  );
+}
+
+/** 手帳：牌譜（決定事項7-1）。今の人生で終えた試合の一覧と、各ゲームで誰がいくら出したか */
+function Ledger({ onClose }: { onClose: () => void }) {
+  const { data: list, error } = useFetched<RecordSummaryView[]>("/api/records", "records");
+  const [selected, setSelected] = useState<string | null>(null);
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="shop ledger" role="dialog" aria-label="牌譜" onClick={(e) => e.stopPropagation()}>
+        <header className="shop-head">
+          {selected ? (
+            <button className="small" onClick={() => setSelected(null)}>
+              ← 一覧
+            </button>
+          ) : null}
+          <span className="shop-title">手帳</span>
+          <button className="small" onClick={onClose} aria-label="閉じる">
+            ✕
+          </button>
+        </header>
+        {error && <p className="shop-error">{error}</p>}
+        {selected ? (
+          <RecordDetail matchId={selected} />
+        ) : list && list.length === 0 ? (
+          <p className="shop-foot">まだ試合の記録がありません。</p>
+        ) : (
+          <ul className="shop-list">
+            {list?.map((r, i) => (
+              <li key={r.matchId} className="ledger-row" onClick={() => setSelected(r.matchId)}>
+                <span className="shop-name">{list.length - i}日目</span>
+                <span className="shop-note">
+                  {new Date(r.at).toLocaleString()}
+                  {r.draw && "・Draw"}
+                  {r.hanged && "・吊られた"}
+                </span>
+                <span className="shop-price">{r.moneyOut}万</span>
+                <span className="shop-owned">{r.rank}位</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="shop-foot">席の番号は試合ごとに違い、誰だったかは分かりません。人生が終わると消えます。</p>
+      </div>
+    </div>
+  );
+}
+
+function RecordDetail({ matchId }: { matchId: string }) {
+  const { data: r, error } = useFetched<RecordDetailView>(`/api/records/${encodeURIComponent(matchId)}`, "record");
+  if (error) return <p className="shop-error">{error}</p>;
+  if (!r) return <p className="shop-foot">読んでいます…</p>;
+  const seats = Array.from({ length: r.seats }, (_, i) => i);
+  return (
+    <table className="record ledger-record">
+      <thead>
+        <tr>
+          <th />
+          {seats.map((s) => (
+            <th key={s} className={s === r.mySeat ? "me" : ""}>
+              {seatLabel(s)}
+              {s === r.mySeat && "（あなた）"}
+            </th>
+          ))}
+          <th />
+          <th>投票</th>
+        </tr>
+      </thead>
+      <tbody>
+        {r.contributions.map((row, gi) => {
+          const vote = r.votes.find((v) => v.game === gi + 1);
+          return (
+            <tr key={gi}>
+              <th>{gi + 1}</th>
+              {row.map((c, si) => (
+                <td key={si} className={`${si === r.mySeat ? "me" : ""} ${vote?.hangedSeat === si ? "hanged-cell" : ""}`}>
+                  {c === null ? "✕" : c}
+                </td>
+              ))}
+              <td>{r.allIn[gi] ? "●" : "×"}</td>
+              <td className="vote-col">{vote ? (vote.hangedSeat === null ? "なし" : `🗳 ${seatLabel(vote.hangedSeat)}`) : ""}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
