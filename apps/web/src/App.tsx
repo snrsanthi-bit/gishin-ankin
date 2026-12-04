@@ -104,6 +104,8 @@ export function App() {
           onPractice={() => g.send({ type: "practice" })}
           onLogout={() => void auth.logout()}
           onBuy={auth.buyItem}
+          onBuyOre={auth.buyOre}
+          onSellOre={auth.sellOre}
         />
         {inviteDialog}
       </>
