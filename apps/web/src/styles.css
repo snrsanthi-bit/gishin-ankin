@@ -1329,3 +1329,26 @@ input.invalid {
   color: var(--muted);
   font-size: 0.8rem;
 }
+
+/* 鉱石市場（棚） */
+.ore-market {
+  width: min(640px, 94vw);
+}
+.ore-table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.ore-table th,
+.ore-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+.ore-table tbody th {
+  text-align: left;
+}
+.shop-sub {
+  margin: 4px 0 0;
+  font-weight: bold;
+}

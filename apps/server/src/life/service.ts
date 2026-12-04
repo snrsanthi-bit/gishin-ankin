@@ -4,12 +4,29 @@
  * - お金の計算はルールエンジン（enterMatch・settleMatch）に任せる。ここは計算しない
  * - 保存はストアに任せる。試合の開始・終了・無効は、それぞれ1つのトランザクションで行う
  * - 二重に呼ばれても、2回目は何もしない（開始は同じ試合 id で失敗、終了・無効は状態を確かめて変える）
- * - 鉱石はまだないので、担保は0として渡す
+ * - 担保は、持っている鉱石の担保評価額の合計（決定事項6章）。本番の試合が終わるたびに採掘し、相場を計算し直す
  */
 import { randomUUID } from "node:crypto";
-import { enterMatch, isInDanger, nextFeeOf, settleMatch, type RulesConfig } from "@gishin-ankin/rules";
+import {
+  DEFAULT_MARKET,
+  ORE_KINDS,
+  buyOre,
+  buyPrice,
+  enterMatch,
+  isInDanger,
+  marketPrice,
+  mineKind,
+  nextFeeOf,
+  sellOre,
+  sellPrice,
+  settleMatch,
+  type HeldOre,
+  type MarketConfig,
+  type OreKind,
+  type RulesConfig,
+} from "@gishin-ankin/rules";
 import type { MatchSummary } from "../room.ts";
-import type { Life, MatchKind, Tx, Store } from "../store/types.ts";
+import type { Life, MatchKind, Ore, Tx, Store } from "../store/types.ts";
 import type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
 import { ITEM_CATALOG, STARTER_ITEMS, isItemId, itemDef, type ItemId } from "./items.ts";
 
@@ -18,58 +35,207 @@ export type { LifeView, SeatPlayer, SettlementView } from "./types.ts";
 /** チュートリアルができるまでの、新しい人生のスタート資金（万円）。決定：設計_epic-life 2章 */
 export const DEFAULT_START_CASH = 300;
 
-/** 担保評価の合計（鉱石を入れるまでは0） */
-const COLLATERAL = 0;
-
 export type LifeServiceOptions = {
   startCash?: number;
   newId?: () => string;
+  market?: MarketConfig;
+  /** 採掘する種類を決める乱数（0 以上 1 未満） */
+  random?: () => number;
 };
+
+/** 画面に出す鉱石の情報（ロビーの棚） */
+type OreInfo = { ores: Ore[]; quote: Map<string, number>; stock: Map<string, number> };
+
+const isOreKind = (v: unknown): v is OreKind => typeof v === "string" && (ORE_KINDS as readonly string[]).includes(v);
+const collateralSum = (ores: readonly Ore[]) => ores.reduce((sum, o) => sum + (o.collateral ?? 0), 0);
+const held = (o: Ore): HeldOre => ({ id: o.id, kind: o.kind as OreKind, paid: o.paid ?? 0, collateral: o.collateral ?? 0 });
 
 export class LifeService {
   private readonly store: Store;
   private readonly rules: RulesConfig;
   private readonly startCash: number;
   private readonly newId: () => string;
+  private readonly market: MarketConfig;
+  private readonly random: () => number;
 
   constructor(store: Store, rules: RulesConfig, options: LifeServiceOptions = {}) {
     this.store = store;
     this.rules = rules;
     this.startCash = options.startCash ?? DEFAULT_START_CASH;
     this.newId = options.newId ?? randomUUID;
+    this.market = options.market ?? DEFAULT_MARKET;
+    this.random = options.random ?? Math.random;
   }
 
-  /** items：その人生が持っている物（listLifeItems の結果） */
-  view(life: Life, items: readonly { item: string }[] = []): LifeView {
+  /** items：その人生が持っている物（listLifeItems の結果）。ore：鉱石と相場（なければ持っていない扱い） */
+  view(life: Life, items: readonly { item: string }[] = [], ore?: OreInfo): LifeView {
     const owned = items.map((i) => i.item).filter(isItemId);
+    const ores = ore?.ores ?? [];
+    const collateral = collateralSum(ores);
+    const quote = (kind: OreKind) => ore?.quote.get(kind) ?? 0;
     return {
       status: life.status,
       cash: life.cash,
       debt: life.debt,
       interestAccYen: life.interestAccYen,
       nextFee: life.nextFee,
-      borrowingCap: this.rules.baseLimit + COLLATERAL,
+      borrowingCap: this.rules.baseLimit + collateral,
       danger: isInDanger(this.rules, life),
       borrowNext: Math.max(0, life.nextFee - life.cash),
       matchesPlayed: life.matchesPlayed,
       inMatch: life.currentMatchId !== null,
       items: owned,
       shop: ITEM_CATALOG.map((d) => ({ ...d, owned: owned.includes(d.id) })),
+      collateral,
+      ores: ores.map((o) => ({
+        id: o.id,
+        kind: o.kind as OreKind,
+        paid: o.paid ?? 0,
+        collateral: o.collateral ?? 0,
+        sell: sellPrice(this.market, o.kind as OreKind, quote(o.kind as OreKind)),
+      })),
+      market: ORE_KINDS.map((kind) => {
+        const k = this.market.kinds[kind];
+        return {
+          kind,
+          name: k.name,
+          price: quote(kind),
+          buy: buyPrice(this.market, kind, quote(kind)),
+          sell: sellPrice(this.market, kind, quote(kind)),
+          collateralBp: k.collateralBp,
+          stock: ore?.stock.get(kind) ?? 0,
+        };
+      }),
     };
+  }
+
+  /** 人生の画面に出す形（持ち物・鉱石・相場を読んでまとめる） */
+  private async viewIn(tx: Tx, life: Life, now: Date): Promise<LifeView> {
+    return this.view(life, await tx.listLifeItems(life.id), await this.oreInfo(tx, life, now));
+  }
+
+  private async oreInfo(tx: Tx, life: Life, now: Date): Promise<OreInfo> {
+    const quote = await this.quoteOf(tx, life.id, now); // 市場がまだなければ、ここで在庫を作る
+    const stock = new Map<string, number>();
+    for (const kind of ORE_KINDS) stock.set(kind, await tx.countOres("stock", kind));
+    return { ores: await tx.listOwnedOres(life.id), quote, stock };
+  }
+
+  /** 市場がまだなければ、目標在庫の数だけ在庫を作って相場を決める（最初の1回だけ） */
+  private async ensureMarket(tx: Tx, now: Date): Promise<Map<string, number>> {
+    const rows = await tx.listMarket();
+    const prices = new Map(rows.map((r) => [r.kind, r.price]));
+    for (const kind of ORE_KINDS) {
+      if (prices.has(kind)) continue;
+      const k = this.market.kinds[kind];
+      for (let i = 0; i < k.targetStock; i++) {
+        await tx.createOre({ id: this.newId(), kind, state: "stock", lifeId: null, paid: null, collateral: null, boughtAt: null, minedAt: now });
+      }
+      const price = marketPrice(this.market, kind, k.targetStock);
+      await tx.saveMarket({ kind, price, seizedCreditMilli: 0, updatedAt: now });
+      prices.set(kind, price);
+    }
+    return prices;
+  }
+
+  /** 人生の取引の相場：自分の試合が終わった時点の相場。まだ試合をしていなければ今の相場 */
+  private async quoteOf(tx: Tx, lifeId: string, now: Date): Promise<Map<string, number>> {
+    const market = await this.ensureMarket(tx, now);
+    const own = await tx.getQuote(lifeId);
+    return new Map(ORE_KINDS.map((k) => [k, own.get(k) ?? market.get(k) ?? 0]));
+  }
+
+  /**
+   * 本番1試合の終わりの市場の処理（開発仕様 5章）：採掘 → 差し押さえ待ちを少し戻す → 相場を計算し直す。
+   * 新しい相場を返す
+   */
+  private async runMarket(tx: Tx, now: Date): Promise<Map<string, number>> {
+    await this.ensureMarket(tx, now);
+    for (let i = 0; i < this.market.minedPerMatch; i++) {
+      const kind = mineKind(this.market, this.random());
+      await tx.createOre({ id: this.newId(), kind, state: "stock", lifeId: null, paid: null, collateral: null, boughtAt: null, minedAt: now });
+    }
+    const rows = new Map((await tx.listMarket()).map((r) => [r.kind, r]));
+    // 差し押さえ待ちは、種類に関係なく古い順に戻す。戻す速さの端数は銅の行に持たせる
+    const first = rows.get(ORE_KINDS[0]);
+    let credit = (first?.seizedCreditMilli ?? 0) + Math.round(this.market.seizedReturnPerMatch * 1000);
+    while (credit >= 1000) {
+      const ore = await tx.takeOre("seized", null);
+      if (!ore) {
+        credit = 0;
+        break;
+      }
+      await tx.updateOre({ ...ore, state: "stock", minedAt: now });
+      credit -= 1000;
+    }
+    const prices = new Map<string, number>();
+    for (const kind of ORE_KINDS) {
+      const price = marketPrice(this.market, kind, await tx.countOres("stock", kind));
+      await tx.saveMarket({ kind, price, seizedCreditMilli: kind === ORE_KINDS[0] ? credit : 0, updatedAt: now });
+      prices.set(kind, price);
+    }
+    return prices;
+  }
+
+  /** ロビーで鉱石を買う。運営の在庫から1個、取引の相場の買値で（決定事項5-3・6章） */
+  async buyOre(accountId: string, kind: unknown, now: Date): Promise<{ ok: true; life: LifeView } | { ok: false; error: string }> {
+    if (!isOreKind(kind)) return { ok: false, error: "その鉱石は売っていません" };
+    return this.store.tx(async (tx) => {
+      const life = await this.lockAlive(tx, accountId);
+      if (typeof life === "string") return { ok: false as const, error: life };
+      const quote = await this.quoteOf(tx, life.id, now);
+      const r = buyOre(this.market, life, kind, quote.get(kind) ?? 0);
+      if (!r.ok) return r;
+      const ore = await tx.takeOre("stock", kind);
+      if (!ore) return { ok: false as const, error: "在庫がありません" };
+      await tx.updateOre({ ...ore, state: "owned", lifeId: life.id, paid: r.paid, collateral: r.collateral, boughtAt: now });
+      const after = { ...life, ...r.life };
+      await tx.updateLife(after);
+      return { ok: true as const, life: await this.viewIn(tx, after, now) };
+    });
+  }
+
+  /** ロビーで鉱石を売る。代金は借金があれば先に返済に充てる。次の参加費を払えなくなる売却はできない */
+  async sellOre(accountId: string, oreId: unknown, now: Date): Promise<{ ok: true; life: LifeView } | { ok: false; error: string }> {
+    if (typeof oreId !== "string") return { ok: false, error: "その鉱石は持っていません" };
+    return this.store.tx(async (tx) => {
+      const life = await this.lockAlive(tx, accountId);
+      if (typeof life === "string") return { ok: false as const, error: life };
+      const ores = await tx.listOwnedOres(life.id);
+      const ore = ores.find((o) => o.id === oreId);
+      if (!ore) return { ok: false as const, error: "その鉱石は持っていません" };
+      const quote = await this.quoteOf(tx, life.id, now);
+      const r = sellOre(this.rules, this.market, life, held(ore), quote.get(ore.kind) ?? 0, collateralSum(ores));
+      if (!r.ok) return r;
+      await tx.updateOre({ ...ore, state: "stock", lifeId: null, paid: null, collateral: null, boughtAt: null, minedAt: now });
+      const after = { ...life, ...r.life };
+      await tx.updateLife(after);
+      return { ok: true as const, life: await this.viewIn(tx, after, now) };
+    });
+  }
+
+  /** 生きていて、試合に入っていない人生を固定して読む。だめなら理由 */
+  private async lockAlive(tx: Tx, accountId: string): Promise<Life | string> {
+    const alive = await tx.findAliveLife(accountId);
+    if (!alive) return "人生が終わっています";
+    const [life] = await tx.lockLives([alive.id]);
+    if (!life || life.status !== "alive") return "人生が終わっています";
+    if (life.currentMatchId !== null) return "試合中は売り買いできません";
+    return life;
   }
 
   /** 画面に出す今の人生（持ち物を含む）。まだ一度も人生がなければ、最初の人生を作る */
   async currentView(accountId: string, now: Date): Promise<LifeView> {
     return this.store.tx(async (tx) => {
       const life = (await tx.findLatestLife(accountId)) ?? (await this.createLife(tx, accountId, now));
-      return this.view(life, await tx.listLifeItems(life.id));
+      return this.viewIn(tx, life, now);
     });
   }
 
   /** 新しい人生を始めて、画面に出す形で返す */
   async startNewLifeView(accountId: string, now: Date): Promise<LifeView> {
     const life = await this.startNewLife(accountId, now);
-    return this.store.tx(async (tx) => this.view(life, await tx.listLifeItems(life.id)));
+    return this.store.tx(async (tx) => this.viewIn(tx, life, now));
   }
 
   /**
@@ -80,22 +246,19 @@ export class LifeService {
     if (!isItemId(item)) return { ok: false, error: "その物は売っていません" };
     const def = itemDef(item);
     return this.store.tx(async (tx) => {
-      const alive = await tx.findAliveLife(accountId);
-      if (!alive) return { ok: false as const, error: "人生が終わっています" };
-      const [life] = await tx.lockLives([alive.id]);
-      if (!life || life.status !== "alive") return { ok: false as const, error: "人生が終わっています" };
-      if (life.currentMatchId !== null) return { ok: false as const, error: "試合中は買えません" };
+      const life = await this.lockAlive(tx, accountId);
+      if (typeof life === "string") return { ok: false as const, error: life === "試合中は売り買いできません" ? "試合中は買えません" : life };
       const items = await tx.listLifeItems(life.id);
       if (items.some((i) => i.item === item)) return { ok: false as const, error: `${def.name}はもう持っています` };
       if (life.cash < def.price) return { ok: false as const, error: "現金が足りません（借りて買うことはできません）" };
       const after: Life = { ...life, cash: life.cash - def.price };
-      if (entryError(this.rules, after) !== null) {
+      if (entryError(this.rules, after, collateralSum(await tx.listOwnedOres(life.id))) !== null) {
         return { ok: false as const, error: "買うと次の参加費を払えなくなります" };
       }
       await tx.updateLife(after);
       const bought = { lifeId: life.id, item, price: def.price, boughtAt: now };
       await tx.addLifeItem(bought);
-      return { ok: true as const, life: this.view(after, [...items, bought]) };
+      return { ok: true as const, life: await this.viewIn(tx, after, now) };
     });
   }
 
@@ -136,7 +299,10 @@ export class LifeService {
 
   /** 試合を探す前の確認。入れなければ理由を返す（まだ一度も人生がなければ、最初の人生を作る） */
   async checkEntry(accountId: string, now = new Date()): Promise<string | null> {
-    return entryError(this.rules, await this.currentLife(accountId, now));
+    return this.store.tx(async (tx) => {
+      const life = (await tx.findLatestLife(accountId)) ?? (await this.createLife(tx, accountId, now));
+      return entryError(this.rules, life, collateralSum(await tx.listOwnedOres(life.id)));
+    });
   }
 
   /**
@@ -168,9 +334,10 @@ export class LifeService {
 
       for (const p of players) {
         const life = locked.get(lifeIdOf.get(p.accountId) ?? "");
-        const error = entryError(this.rules, life ?? null);
+        const collateral = life ? collateralSum(await tx.listOwnedOres(life.id)) : 0;
+        const error = entryError(this.rules, life ?? null, collateral);
         if (!life || error) throw new Error(`入場できません：${p.accountId}（${error ?? "人生がありません"}）`);
-        const entered = enterMatch(this.rules, life, COLLATERAL);
+        const entered = enterMatch(this.rules, life, collateral);
         await tx.updateLife({ ...life, ...entered.life, currentMatchId: matchId });
         await tx.createSeats([
           {
@@ -249,12 +416,20 @@ export class LifeService {
       );
       const fee = nextFeeOf(this.rules, { money: 0, ...summary });
       const out = new Map<string, SettlementView>();
+      // 本番の試合が終わるたびに、市場を動かす（採掘・差し押さえ待ちを戻す・相場の計算し直し）。
+      // 生き残った人は、この新しい相場で次の試合に入るまで取引できる
+      const kind = (await tx.getMatch(matchId))?.kind;
+      const prices = kind === "real" ? await this.runMarket(tx, now) : null;
 
       for (const seat of seats) {
         const life = seat.lifeId ? lives.get(seat.lifeId) : undefined;
         if (!life || !seat.accountId) continue;
         const moneyOut = summary.seats.find((s) => s.seat === seat.seat)?.money ?? 0;
-        const result = settleMatch(this.rules, life, { money: moneyOut, ...summary }, COLLATERAL);
+        // 担保はロビーでの売買の前の値（持っている鉱石の担保評価額の合計）
+        const result = settleMatch(this.rules, life, { money: moneyOut, ...summary }, collateralSum(await tx.listOwnedOres(life.id)));
+        // 人生が終わったら、鉱石は差し押さえ（少しずつ運営の在庫に戻る）
+        if (result.lifeEnded) await tx.seizeOres(life.id);
+        else if (prices) await tx.setQuote(life.id, prices);
         const bonusReceivedYen = summary.games.reduce((sum, g) => sum + (g.seats[seat.seat]?.bonusYen ?? 0), 0);
 
         await tx.updateLife({
@@ -338,10 +513,10 @@ export class LifeService {
 }
 
 /** 入れない理由（入れるなら null） */
-function entryError(rules: RulesConfig, life: Life | null): string | null {
+function entryError(rules: RulesConfig, life: Life | null, collateral: number): string | null {
   if (!life || life.status !== "alive") return "人生が終わっています。新しい人生を始めてください";
   if (life.currentMatchId !== null) return "別の試合に入っています";
-  if (life.debt + Math.max(0, life.nextFee - life.cash) > rules.baseLimit + COLLATERAL) {
+  if (life.debt + Math.max(0, life.nextFee - life.cash) > rules.baseLimit + collateral) {
     return "参加費を払えません";
   }
   return null;

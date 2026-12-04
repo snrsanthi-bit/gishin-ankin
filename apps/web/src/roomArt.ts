@@ -49,7 +49,7 @@ export const PHOTO_ROOM = {
     {
       id: "shelf",
       label: "棚：鉱石市場",
-      soon: true,
+      soon: false,
       points: "898,178 1212,178 1212,240 960,240 950,290 935,290 930,240 898,240",
       telop: [1055, 166],
     },
@@ -92,7 +92,7 @@ export const PLACEHOLDER_ROOM = {
       points: "690,418 870,418 870,560 940,560 940,690 640,690 640,560 690,560",
       telop: [780, 400],
     },
-    { id: "shelf", label: "棚：鉱石市場", soon: true, points: "1210,180 1390,180 1390,520 1210,520", telop: [1300, 165] },
+    { id: "shelf", label: "棚：鉱石市場", soon: false, points: "1210,180 1390,180 1390,520 1210,520", telop: [1300, 165] },
   ] as SpotDef[],
 };
 
@@ -100,9 +100,10 @@ export const PLACEHOLDER_ROOM = {
  * 部屋に置く物：人生が持っている物（通販で買った物）。
  * 開発中は URL に ?room=all を付けると、全部の物を並べて見られる
  */
-export function ownedItems(search: string, items: readonly string[]): Set<ItemId> {
+export function ownedItems(search: string, items: readonly string[], oreKinds: readonly string[] = []): Set<ItemId> {
   if (new URLSearchParams(search).get("room") === "all") {
     return new Set(PHOTO_ROOM.items.map(([id]) => id));
   }
-  return new Set(items as ItemId[]);
+  // 棚には、持っている鉱石の種類ごとに1つずつ並べる（部屋が状態を映す。UI規則）
+  return new Set([...(items as ItemId[]), ...oreKinds.map((k) => `ore-${k}` as ItemId)]);
 }

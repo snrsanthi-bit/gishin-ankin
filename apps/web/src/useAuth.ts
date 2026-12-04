@@ -103,12 +103,12 @@ export function useAuth() {
     await refresh();
   }, [refresh]);
 
-  /** 通販で持ち物を買う。買えなければ理由を返す（買えたら人生の状態を読み直す） */
-  const buyItem = useCallback(
-    async (item: string): Promise<string | null> => {
+  /** ロビーでの売り買い（通販・鉱石）。できなければ理由を返す（できたら人生の状態を受け取った形に変える） */
+  const trade = useCallback(
+    async (url: string, body: unknown): Promise<string | null> => {
       try {
-        const r = await postJson("/api/items", { item });
-        if (r.status !== 200) return errorOf(r.body, "買えませんでした");
+        const r = await postJson(url, body);
+        if (r.status !== 200) return errorOf(r.body, "できませんでした");
         const life = (r.body as { life?: LifeView }).life;
         if (life) setState((s) => (s.kind === "in" ? { ...s, life } : s));
         return null;
@@ -119,5 +119,9 @@ export function useAuth() {
     [],
   );
 
-  return { state, error, refresh, loginDev, logout, startNewLife, buyItem };
+  const buyItem = useCallback((item: string) => trade("/api/items", { item }), [trade]);
+  const buyOre = useCallback((kind: string) => trade("/api/ores/buy", { kind }), [trade]);
+  const sellOre = useCallback((oreId: string) => trade("/api/ores/sell", { oreId }), [trade]);
+
+  return { state, error, refresh, loginDev, logout, startNewLife, buyItem, buyOre, sellOre };
 }

@@ -10,6 +10,9 @@ import {
   type ChatRecord,
   type Life,
   type LifeItem,
+  type Ore,
+  type OreMarketRow,
+  type OreState,
   type Match,
   type MatchClose,
   type MatchKind,
@@ -70,7 +73,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE chat_holds, chat_messages, match_seats, life_items, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -122,6 +125,27 @@ const toLife = (r: LifeRow): Life => ({
   matchesPlayed: r.matches_played,
   startedAt: r.started_at,
   endedAt: r.ended_at,
+});
+
+type OreRow = {
+  id: string;
+  kind: string;
+  state: OreState;
+  life_id: string | null;
+  paid: number | null;
+  collateral: number | null;
+  bought_at: Date | null;
+  mined_at: Date;
+};
+const toOre = (r: OreRow): Ore => ({
+  id: r.id,
+  kind: r.kind,
+  state: r.state,
+  lifeId: r.life_id,
+  paid: r.paid,
+  collateral: r.collateral,
+  boughtAt: r.bought_at,
+  minedAt: r.mined_at,
 });
 
 type MatchRow = {
@@ -339,6 +363,84 @@ class PostgresTx implements Tx {
       [lifeId],
     );
     return r.rows.map((row) => ({ lifeId: row.life_id, item: row.item, price: Number(row.price), boughtAt: row.bought_at }));
+  }
+
+  async createOre(o: Ore): Promise<void> {
+    await this.query(
+      `INSERT INTO ores (id, kind, state, life_id, paid, collateral, bought_at, mined_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [o.id, o.kind, o.state, o.lifeId, o.paid, o.collateral, o.boughtAt, o.minedAt],
+    );
+  }
+
+  async updateOre(o: Ore): Promise<void> {
+    await this.mustUpdate(
+      "鉱石",
+      `UPDATE ores SET kind = $2, state = $3, life_id = $4, paid = $5, collateral = $6, bought_at = $7, mined_at = $8
+       WHERE id = $1`,
+      [o.id, o.kind, o.state, o.lifeId, o.paid, o.collateral, o.boughtAt, o.minedAt],
+    );
+  }
+
+  async listOwnedOres(lifeId: string): Promise<Ore[]> {
+    const r = await this.query<OreRow>("SELECT * FROM ores WHERE state = 'owned' AND life_id = $1 ORDER BY bought_at, id", [
+      lifeId,
+    ]);
+    return r.rows.map(toOre);
+  }
+
+  async countOres(state: OreState, kind: string): Promise<number> {
+    const r = await this.one<{ n: number }>("SELECT count(*)::int AS n FROM ores WHERE state = $1 AND kind = $2", [state, kind]);
+    return r?.n ?? 0;
+  }
+
+  async takeOre(state: OreState, kind: string | null): Promise<Ore | null> {
+    // ほかのトランザクションが固定している行は飛ばす（同じ1個を2人に売らない）
+    const r = await this.one<OreRow>(
+      `SELECT * FROM ores WHERE state = $1 AND ($2::text IS NULL OR kind = $2)
+       ORDER BY mined_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      [state, kind],
+    );
+    return r && toOre(r);
+  }
+
+  async seizeOres(lifeId: string): Promise<number> {
+    const r = await this.query(
+      `UPDATE ores SET state = 'seized', life_id = NULL, paid = NULL, collateral = NULL, bought_at = NULL
+       WHERE state = 'owned' AND life_id = $1`,
+      [lifeId],
+    );
+    return r.rowCount ?? 0;
+  }
+
+  async listMarket(): Promise<OreMarketRow[]> {
+    const r = await this.query<{ kind: string; price: number; seized_credit_milli: number; updated_at: Date }>(
+      "SELECT * FROM ore_market ORDER BY kind",
+    );
+    return r.rows.map((x) => ({ kind: x.kind, price: x.price, seizedCreditMilli: x.seized_credit_milli, updatedAt: x.updated_at }));
+  }
+
+  async saveMarket(m: OreMarketRow): Promise<void> {
+    await this.query(
+      `INSERT INTO ore_market (kind, price, seized_credit_milli, updated_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (kind) DO UPDATE SET price = $2, seized_credit_milli = $3, updated_at = $4`,
+      [m.kind, m.price, m.seizedCreditMilli, m.updatedAt],
+    );
+  }
+
+  async getQuote(lifeId: string): Promise<Map<string, number>> {
+    const r = await this.query<{ kind: string; price: number }>("SELECT kind, price FROM life_quotes WHERE life_id = $1", [lifeId]);
+    return new Map(r.rows.map((x) => [x.kind, x.price]));
+  }
+
+  async setQuote(lifeId: string, prices: ReadonlyMap<string, number>): Promise<void> {
+    for (const [kind, price] of prices) {
+      await this.query(
+        `INSERT INTO life_quotes (life_id, kind, price) VALUES ($1, $2, $3)
+         ON CONFLICT (life_id, kind) DO UPDATE SET price = $3`,
+        [lifeId, kind, price],
+      );
+    }
   }
 
   async getLife(id: string): Promise<Life | null> {

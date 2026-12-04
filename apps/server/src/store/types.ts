@@ -43,6 +43,31 @@ export type LifeItem = {
   boughtAt: Date;
 };
 
+/** 鉱石（1個ずつ）。stock：運営の在庫／owned：人生が持っている／seized：差し押さえ（在庫に戻るのを待っている） */
+export type OreState = "stock" | "owned" | "seized";
+export type Ore = {
+  id: string;
+  kind: string;
+  state: OreState;
+  /** owned のときだけ */
+  lifeId: string | null;
+  /** 買った値段（万円）。owned のときだけ */
+  paid: number | null;
+  /** 担保評価額（万円）。買ったときに固定。owned のときだけ */
+  collateral: number | null;
+  boughtAt: Date | null;
+  minedAt: Date;
+};
+
+/** 種類ごとの相場 */
+export type OreMarketRow = {
+  kind: string;
+  price: number;
+  /** 差し押さえた鉱石を在庫に戻す速さの端数（1000分の1個単位） */
+  seizedCreditMilli: number;
+  updatedAt: Date;
+};
+
 export type MatchKind = "real" | "practice" | "tutorial";
 export type MatchStatus = "in_progress" | "finished" | "void";
 
@@ -168,6 +193,27 @@ export interface Tx {
   addLifeItem(item: LifeItem): Promise<void>;
   /** 買った順 */
   listLifeItems(lifeId: string): Promise<LifeItem[]>;
+
+  // 鉱石
+  createOre(ore: Ore): Promise<void>;
+  updateOre(ore: Ore): Promise<void>;
+  /** 人生が持っている鉱石（買った順） */
+  listOwnedOres(lifeId: string): Promise<Ore[]>;
+  /** その状態・種類の数 */
+  countOres(state: OreState, kind: string): Promise<number>;
+  /**
+   * その状態（と種類）の鉱石を1個、ほかのトランザクションに取られないように固定して取り出す（古い順）。
+   * なければ null
+   */
+  takeOre(state: OreState, kind: string | null): Promise<Ore | null>;
+  /** 人生が持っている鉱石をすべて差し押さえにする。差し押さえた数を返す */
+  seizeOres(lifeId: string): Promise<number>;
+  listMarket(): Promise<OreMarketRow[]>;
+  /** 種類ごとに書く（なければ作る） */
+  saveMarket(row: OreMarketRow): Promise<void>;
+  /** 人生の取引の相場（種類 → 万円）。まだなければ空 */
+  getQuote(lifeId: string): Promise<Map<string, number>>;
+  setQuote(lifeId: string, prices: ReadonlyMap<string, number>): Promise<void>;
 
   // 試合
   /** 同じ id がすでにあれば StoreConflictError */
