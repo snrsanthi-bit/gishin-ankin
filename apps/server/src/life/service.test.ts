@@ -108,14 +108,14 @@ describe("LifeService", () => {
       assert.equal(await t.checkEntry("z", T0), "先にチュートリアルを遊んでください");
       assert.equal(await t.checkTutorial("z", T0), null);
 
-      // チュートリアルの試合（参加費100万を払って、Drawで381万を持ち帰る）
+      // チュートリアルの試合（参加費100万を払って、Drawで396万を持ち帰る）
       await t.startMatch("tut", "tutorial", [{ seat: 0, accountId: "z" }], T0);
       const out = await t.finishMatch(
         "tut",
-        { seats: [{ playerId: "z", seat: 0, money: 381, bot: false }], draw: true, bonusTotalYen: 0, remainderYen: 0, games: [], votes: [] },
+        { seats: [{ playerId: "z", seat: 0, money: 396, bot: false }], draw: true, bonusTotalYen: 0, remainderYen: 0, games: [], votes: [] },
         T0,
       );
-      assert.equal(out?.get("z")?.cash, 381);
+      assert.equal(out?.get("z")?.cash, 396);
       const after = await t.currentView("z", T0);
       assert.equal(after.tutorial, "mirror");
       assert.equal(await t.checkTutorial("z", T0), "チュートリアルはもう終わっています");
@@ -123,7 +123,7 @@ describe("LifeService", () => {
 
       const bought = await t.buyItem("z", "mirror", T0);
       assert.ok(bought.ok);
-      assert.deepEqual([bought.life.cash, bought.life.tutorial], [351, null]);
+      assert.deepEqual([bought.life.cash, bought.life.tutorial], [366, null]);
       assert.equal(await t.checkEntry("z", T0), null);
     });
   });

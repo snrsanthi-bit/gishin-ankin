@@ -306,13 +306,12 @@ export class Room {
         if (!step.check) return "このゲームでは所持金確認は使いません";
         return arg === this.betrayerSeat() ? null : `${betrayer} の所持金を確認してください`;
       case "propose":
-        return step.vote ? null : "このゲームでは投票しません";
+        return "チュートリアルでは、投票の提案はBotがします";
       case "vote":
         return arg === this.betrayerSeat() ? null : `${betrayer} に票を入れてください`;
       case "confirm":
         if (step.check && !this.tutorialChecked) return `先に ${betrayer} の所持金を確認してください`;
-        if (step.vote && !this.voteOpen) return "先に「投票を提案」を押してください";
-        if (step.vote && this.ballots.get(player.seat) !== this.betrayerSeat()) return `先に ${betrayer} に票を入れてください`;
+        if (step.check && this.ballots.get(player.seat) !== this.betrayerSeat()) return `先に ${betrayer} に票を入れてください`;
         return player.input === want ? null : step.you === "all" ? "全額を出してから確定してください" : "0円にしてから確定してください";
     }
   }
@@ -440,6 +439,10 @@ export class Room {
     this.ballots.clear();
     this.tutorialChecked = false;
     for (const p of this.players) if (p.bot) this.prepareBot(p, now);
+    // チュートリアル：台本のゲームでは、裏切っていないBot2人が投票を開く
+    if (this.tutorialStep()?.botsVote) {
+      for (const p of this.players.filter((x) => x.bot && x.seat !== this.betrayerSeat()).slice(0, 2)) this.propose(p, true);
+    }
   }
 
   /**
@@ -468,11 +471,6 @@ export class Room {
       return ok(undefined);
     }
     this.proposals.add(player.seat);
-    // チュートリアル：人間が提案したら、裏切っていないBotが1人賛成する
-    if (this.kind === "tutorial" && !player.bot) {
-      const helper = this.players.find((p) => p.bot && p.seat !== this.betrayerSeat());
-      if (helper) this.proposals.add(helper.seat);
-    }
     if (this.proposals.size >= this.config.voteProposalsNeeded) {
       this.voteOpen = true;
       for (const p of this.players) if (this.proposals.has(p.seat)) p.voteRight = false;
@@ -532,11 +530,10 @@ export class Room {
     const match = this.match;
     if (!match || this.stage !== "accepting") return;
     if (this.kind === "tutorial") {
-      // 台本：自分からは提案しない。投票が開いたら、裏切ったBotに入れる（裏切ったBot自身は人間に入れる）
+      // 台本：投票が開いたら、Botは全員、人間に入れる（人間が吊られる）
       if (!this.voteOpen || this.ballots.has(player.seat)) return;
-      const betrayer = this.betrayerSeat();
       const human = this.players.find((p) => !p.bot)?.seat ?? 0;
-      this.ballots.set(player.seat, player.seat === betrayer ? human : betrayer);
+      this.ballots.set(player.seat, human);
       return;
     }
     if (!this.voteOpen) {

@@ -220,23 +220,22 @@ test("チュートリアル：参加費を払って台本どおりに遊び、Dr
   await hub.idle();
   assert.equal((await store.tx((tx) => tx.findLatestLife("a")))?.cash, 0, "参加費100万を払った");
 
-  for (let g = 0; g < 9; g++) {
+  for (let g = 0; g < 10; g++) {
     const v = c.last("view")?.view;
     assert.ok(v && v.phase === "playing" && v.tutorial);
     const target = Number(v.tutorial.text.match(/P(\d)/)?.[1]) - 1;
-    if (g === 2) {
+    if (g === 3) {
       await send({ type: "checkMoney", seat: target });
-      await send({ type: "proposeVote", on: true });
       await send({ type: "vote", seat: target });
     }
-    await send({ type: "input", amount: g === 3 ? 0 : v.you.money });
+    await send({ type: "input", amount: g === 2 || g === 4 ? 0 : v.you.money });
     await send({ type: "confirm", confirmed: true });
     hub.tick(T0 + g + 1);
   }
   await hub.idle();
   const view = c.last("view")?.view;
   assert.ok(view && view.phase === "finished" && view.finished?.draw);
-  assert.equal(c.last("settlement")?.settlement.cash, 381);
+  assert.equal(c.last("settlement")?.settlement.cash, 396);
   assert.equal((await store.tx((tx) => tx.getMatch("tut1")))?.kind, "tutorial");
 
   await send({ type: "next" });
