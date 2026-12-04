@@ -30,22 +30,32 @@ export function Lobby(props: {
   onLogout: () => void;
   /** 通販で買う。買えなければ理由を返す */
   onBuy: (item: string) => Promise<string | null>;
+  /** 鉱石を買う・売る。できなければ理由を返す */
+  onBuyOre: (kind: string) => Promise<string | null>;
+  onSellOre: (oreId: string) => Promise<string | null>;
 }) {
   const { life } = props;
   const searching = props.status !== "idle";
   const sky = life ? skyStage(life.debt, life.borrowingCap) : 0;
-  const [shopOpen, setShopOpen] = useState(false);
+  const [open, setOpen] = useState<SpotId | null>(null);
+  // 棚に触れたときのテロップに、持っている鉱石を今売ったときの損益を添える（UI規則）
+  const oreGain = life && life.ores.length > 0 ? life.ores.reduce((sum, o) => sum + o.sell - o.paid, 0) : null;
   return (
     <main className="room-viewport">
       <Room
         sky={sky}
         items={life?.items ?? []}
+        oreKinds={[...new Set(life?.ores.map((o) => o.kind) ?? [])]}
+        shelfNote={oreGain === null ? undefined : signedMan(oreGain)}
         onDoor={searching ? undefined : props.onStart}
         onOpen={(id) => {
-          if (id === "pc") setShopOpen(true);
+          if (id === "pc" || id === "shelf") setOpen(id);
         }}
       />
-      {shopOpen && life && <Shop life={life} onBuy={props.onBuy} onClose={() => setShopOpen(false)} />}
+      {open === "pc" && life && <Shop life={life} onBuy={props.onBuy} onClose={() => setOpen(null)} />}
+      {open === "shelf" && life && (
+        <OreMarket life={life} onBuy={props.onBuyOre} onSell={props.onSellOre} onClose={() => setOpen(null)} />
+      )}
       <TopHud me={props.me} life={life} onLogout={props.onLogout} />
       <JoinBar
         life={life}
@@ -249,11 +259,16 @@ function useImageReady(src: string): boolean {
 function Room({
   sky,
   items,
+  oreKinds,
+  shelfNote,
   onDoor,
   onOpen,
 }: {
   sky: SkyStage;
   items: readonly string[];
+  oreKinds: readonly string[];
+  /** 棚のテロップに添える損益 */
+  shelfNote: string | undefined;
   onDoor: (() => void) | undefined;
   /** 扉以外の家具を開く */
   onOpen: (id: SpotId) => void;
@@ -261,7 +276,7 @@ function Room({
   const [armed, setArmed] = useState<SpotId | null>(null);
   const lastPointer = useRef<string>("mouse");
   const photo = useImageReady(PHOTO_ROOM.base);
-  const owned = ownedItems(typeof location === "undefined" ? "" : location.search, items);
+  const owned = ownedItems(typeof location === "undefined" ? "" : location.search, items, oreKinds);
   const art = photo ? PHOTO_ROOM : PLACEHOLDER_ROOM;
   const night = sky >= 2;
   // テロップは画面の大きさに関係なく同じ大きさにし、上の表示と重ならない高さに下げる
@@ -274,7 +289,11 @@ function Room({
   const spots = art.spots
     .filter((s) => !s.item || owned.has(s.item))
     .map((s) =>
-      s.id === "door" && !onDoor ? { ...s, label: "扉：試合を探しています", soon: true } : s,
+      s.id === "door" && !onDoor
+        ? { ...s, label: "扉：試合を探しています", soon: true }
+        : s.id === "shelf" && shelfNote
+          ? { ...s, label: `${s.label} ${shelfNote}` }
+          : s,
     );
 
   /** タッチは1回目で名前を出し、2回目で開く。マウス・キーボードはすぐ開く */
@@ -563,6 +582,147 @@ function Shop({ life, onBuy, onClose }: { life: LifeView; onBuy: (item: string) 
         </ul>
         {error && <p className="shop-error">{error}</p>}
         <p className="shop-foot">買った物は部屋に置かれます。売ることはできず、人生が終わると差し押さえられます。</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 棚：鉱石市場（決定事項6章）。取引の相場は、自分の試合が終わった時点の相場（次の試合に入るまで同じ）。
+ * 買うと担保評価額（買値 × 担保率、買ったときに固定）のぶん借入の上限が上がる。現金でだけ買える。
+ * 売った代金は、借金があれば先に返済に充てる。次の参加費を払えなくなる売却はできない
+ */
+function OreMarket({
+  life,
+  onBuy,
+  onSell,
+  onClose,
+}: {
+  life: LifeView;
+  onBuy: (kind: string) => Promise<string | null>;
+  onSell: (oreId: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(await fn());
+    setBusy(false);
+    setConfirming(null);
+  };
+  const nameOf = (kind: string) => life.market.find((m) => m.kind === kind)?.name ?? kind;
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="shop ore-market" role="dialog" aria-label="鉱石市場" onClick={(e) => e.stopPropagation()}>
+        <header className="shop-head">
+          <span className="shop-title">鉱石市場</span>
+          <span className="shop-cash" title="借入の上限 ＝ 基本の限度額 ＋ 担保（持っている鉱石の担保評価額）">
+            現金 {life.cash}万・担保 {life.collateral}万
+          </span>
+          <button className="small" onClick={onClose} aria-label="閉じる">
+            ✕
+          </button>
+        </header>
+        <table className="ore-table">
+          <thead>
+            <tr>
+              <th />
+              <th title="自分の試合が終わった時点の相場。次の試合に入るまで、この値段で取引できる">相場</th>
+              <th>買値</th>
+              <th>売値</th>
+              <th title="買値 × 担保率。買ったときに固定し、相場が動いても変わらない">担保率</th>
+              <th title="運営の在庫">在庫</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {life.market.map((m) => {
+              const key = `buy:${m.kind}`;
+              const short = life.cash < m.buy;
+              return (
+                <tr key={m.kind}>
+                  <th>{m.name}</th>
+                  <td>{m.price}万</td>
+                  <td>{m.buy}万</td>
+                  <td>{m.sell}万</td>
+                  <td>{m.collateralBp / 100}%</td>
+                  <td>{m.stock}</td>
+                  <td>
+                    {confirming === key ? (
+                      <span className="shop-confirm">
+                        <button className="primary small" disabled={busy} onClick={() => void run(() => onBuy(m.kind))}>
+                          {m.buy}万で買う
+                        </button>
+                        <button className="small" disabled={busy} onClick={() => setConfirming(null)}>
+                          やめる
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        className="small"
+                        disabled={busy || short || m.stock === 0}
+                        title={m.stock === 0 ? "在庫がありません" : short ? "現金が足りません（借りて買うことはできません）" : undefined}
+                        onClick={() => {
+                          setError(null);
+                          setConfirming(key);
+                        }}
+                      >
+                        買う
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {life.ores.length > 0 && (
+          <>
+            <p className="shop-sub">持っている鉱石</p>
+            <ul className="shop-list">
+              {life.ores.map((o) => {
+                const key = `sell:${o.id}`;
+                return (
+                  <li key={o.id}>
+                    <span className="shop-name">{nameOf(o.kind)}</span>
+                    <span className="shop-note">
+                      買値 {o.paid}万・担保 {o.collateral}万・損益 {signedMan(o.sell - o.paid)}
+                    </span>
+                    <span className="shop-price">{o.sell}万</span>
+                    {confirming === key ? (
+                      <span className="shop-confirm">
+                        <button className="primary small" disabled={busy} onClick={() => void run(() => onSell(o.id))}>
+                          売る
+                        </button>
+                        <button className="small" disabled={busy} onClick={() => setConfirming(null)}>
+                          やめる
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        className="small"
+                        disabled={busy}
+                        title={life.debt > 0 ? "代金は先に借金の返済に充てます" : undefined}
+                        onClick={() => {
+                          setError(null);
+                          setConfirming(key);
+                        }}
+                      >
+                        売る
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {error && <p className="shop-error">{error}</p>}
+        <p className="shop-foot">
+          鉱石を持つと、担保のぶん借りられる額が増えます（借りた分は返す必要があります）。人生が終わると差し押さえられます。
+        </p>
       </div>
     </div>
   );

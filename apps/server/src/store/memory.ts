@@ -18,6 +18,9 @@ import {
   type Session,
   type Store,
   type LifeItem,
+  type Ore,
+  type OreMarketRow,
+  type OreState,
   type Tx,
 } from "./types.ts";
 
@@ -31,6 +34,9 @@ type State = {
   chatSeq: number;
   holds: Map<string, ChatHold>;
   items: LifeItem[];
+  ores: Map<string, Ore>;
+  market: Map<string, OreMarketRow>;
+  quotes: Map<string, Map<string, number>>;
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -47,6 +53,9 @@ function emptyState(): State {
     chatSeq: 0,
     holds: new Map(),
     items: [],
+    ores: new Map(),
+    market: new Map(),
+    quotes: new Map(),
   };
 }
 
@@ -155,6 +164,72 @@ class MemoryTx implements Tx {
       .filter((i) => i.lifeId === lifeId)
       .sort((a, b) => a.boughtAt.getTime() - b.boughtAt.getTime())
       .map(copy);
+  }
+
+  private checkOre(o: Ore): void {
+    if (o.lifeId !== null && !this.s.lives.has(o.lifeId)) throw new StoreConflictError("ores_life_id_fkey");
+    const owned = o.state === "owned";
+    if (owned !== (o.lifeId !== null)) throw new StoreConflictError("ores_check");
+    if (owned !== (o.paid !== null && o.collateral !== null && o.boughtAt !== null)) throw new StoreConflictError("ores_check1");
+  }
+
+  async createOre(ore: Ore): Promise<void> {
+    if (this.s.ores.has(ore.id)) throw new StoreConflictError("ores_pkey");
+    this.checkOre(ore);
+    this.s.ores.set(ore.id, copy(ore));
+  }
+
+  async updateOre(ore: Ore): Promise<void> {
+    if (!this.s.ores.has(ore.id)) throw new Error(`鉱石が見つかりません：${ore.id}`);
+    this.checkOre(ore);
+    this.s.ores.set(ore.id, copy(ore));
+  }
+
+  async listOwnedOres(lifeId: string): Promise<Ore[]> {
+    return [...this.s.ores.values()]
+      .filter((o) => o.state === "owned" && o.lifeId === lifeId)
+      .sort((a, b) => (a.boughtAt?.getTime() ?? 0) - (b.boughtAt?.getTime() ?? 0) || a.id.localeCompare(b.id))
+      .map(copy);
+  }
+
+  async countOres(state: OreState, kind: string): Promise<number> {
+    let n = 0;
+    for (const o of this.s.ores.values()) if (o.state === state && o.kind === kind) n++;
+    return n;
+  }
+
+  async takeOre(state: OreState, kind: string | null): Promise<Ore | null> {
+    const found = [...this.s.ores.values()]
+      .filter((o) => o.state === state && (kind === null || o.kind === kind))
+      .sort((a, b) => a.minedAt.getTime() - b.minedAt.getTime() || a.id.localeCompare(b.id))[0];
+    return found ? copy(found) : null;
+  }
+
+  async seizeOres(lifeId: string): Promise<number> {
+    let n = 0;
+    for (const o of this.s.ores.values()) {
+      if (o.state !== "owned" || o.lifeId !== lifeId) continue;
+      this.s.ores.set(o.id, { ...o, state: "seized", lifeId: null, paid: null, collateral: null, boughtAt: null });
+      n++;
+    }
+    return n;
+  }
+
+  async listMarket(): Promise<OreMarketRow[]> {
+    return [...this.s.market.values()].sort((a, b) => a.kind.localeCompare(b.kind)).map(copy);
+  }
+
+  async saveMarket(row: OreMarketRow): Promise<void> {
+    this.s.market.set(row.kind, copy(row));
+  }
+
+  async getQuote(lifeId: string): Promise<Map<string, number>> {
+    return new Map(this.s.quotes.get(lifeId) ?? []);
+  }
+
+  async setQuote(lifeId: string, prices: ReadonlyMap<string, number>): Promise<void> {
+    if (!this.s.lives.has(lifeId)) throw new StoreConflictError("life_quotes_life_id_fkey");
+    this.s.quotes.set(lifeId, new Map(prices));
   }
 
   async getLife(id: string): Promise<Life | null> {
