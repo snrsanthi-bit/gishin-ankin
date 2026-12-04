@@ -7,7 +7,8 @@
  */
 import type { GameResult } from "@gishin-ankin/rules";
 import type { Life, Match, MatchSeat, Ore, Store, Tx } from "../store/types.ts";
-import type { AchievementView, ProfileView, RecordDetailView, RecordSummaryView } from "./types.ts";
+import { ITEM_CATALOG } from "./items.ts";
+import type { AchievementView, ProfileView, RecordDetailView, RecordSummaryView, TrajectoryView } from "./types.ts";
 
 /** 純資産（万円） */
 function netWorth(life: Life, ores: readonly Ore[], prices: ReadonlyMap<string, number>): number {
@@ -78,7 +79,35 @@ export class ProfileService {
       const mine = netWorth(life, oresOf(life.id), prices);
       const others = (await tx.listAliveLives()).map((l) => netWorth(l, oresOf(l.id), prices));
       const rank = 1 + others.filter((w) => w > mine).length;
+      return { rank, players: others.length, ...(await this.lifeRecord(tx, life, mine)) };
+    });
+  }
 
+  /**
+   * 人生の軌跡（決定事項10章）：人生が終わったとき、記録を消す前に1回だけ見せる。
+   * いちばん新しい人生が終わっていれば、その軌跡。新しい人生を始めたら見られない
+   */
+  async trajectory(accountId: string): Promise<TrajectoryView | null> {
+    return this.store.tx(async (tx) => {
+      const life = await tx.findLatestLife(accountId);
+      if (!life || life.status !== "ended") return null;
+      // 鉱石は差し押さえ済みなので、最後の純資産は 現金 − 借金
+      const record = await this.lifeRecord(tx, life, life.cash - life.debt);
+      const owned = new Set((await tx.listLifeItems(life.id)).map((i) => i.item));
+      return {
+        ...record,
+        startedAt: life.startedAt.toISOString(),
+        endedAt: (life.endedAt ?? life.startedAt).toISOString(),
+        final: { cash: life.cash, debt: life.debt, nextFee: life.nextFee },
+        items: ITEM_CATALOG.filter((d) => owned.has(d.id)).map((d) => d.name),
+      };
+    });
+  }
+
+  /** 人生の記録（プロフィールと軌跡で共通）。current は今の純資産 */
+  private async lifeRecord(tx: Tx, life: Life, current: number): Promise<Omit<ProfileView, "rank" | "players">> {
+    const mine = current;
+    {
       const seats = await this.finishedSeats(tx, life.id);
       // 試合ごとの純資産（鉱石は記録していないので、現金 − 借金）。今の純資産も最後に足す
       const history = seats.map(({ seat, match }) => ({
@@ -94,13 +123,11 @@ export class ProfileService {
       };
       return {
         netWorth: mine,
-        rank,
-        players: others.length,
         ...stats,
         achievements: achievements(stats),
         history,
       };
-    });
+    }
   }
 
   /** 牌譜の一覧（今の人生で終えた試合。新しい順） */

@@ -22,6 +22,8 @@ export type LifeView = {
   inMatch: boolean;
   /** 持っている物（決定事項6-1） */
   items: ItemId[];
+  /** チュートリアルの段階：match＝試合をする／mirror＝ロビーで鏡を買う／null＝終わった */
+  tutorial: "match" | "mirror" | null;
   /** 通販の品ぞろえ。持っている物は owned */
   shop: (ItemDef & { owned: boolean })[];
   /** 持っている鉱石の担保評価額の合計（万円） */
@@ -97,4 +99,14 @@ export type RecordDetailView = {
   /** ゲームごとに全員が全額出資したか */
   allIn: boolean[];
   votes: { game: number; hangedSeat: number | null }[];
+};
+
+/** 人生の軌跡：人生が終わったとき、記録を消す前に1回だけ見せる */
+export type TrajectoryView = Omit<ProfileView, "rank" | "players"> & {
+  startedAt: string;
+  endedAt: string;
+  /** 人生が終わった試合のあと：現金・借金・払えなかった次の参加費 */
+  final: { cash: number; debt: number; nextFee: number };
+  /** 差し押さえられた持ち物の名前 */
+  items: string[];
 };

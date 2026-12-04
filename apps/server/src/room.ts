@@ -30,6 +30,7 @@ import {
   type Rng,
   type RulesConfig,
 } from "@gishin-ankin/rules";
+import { fillText, stepOf, type TutorialStep } from "./tutorial.ts";
 import { DEFAULT_CHAT_CONFIG, RateLimiter, cleanChatText, type ChatConfig, type ChatMessage, type StoredChatMessage } from "./chat.ts";
 
 export type RoomConfig = {
@@ -71,7 +72,11 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
 };
 
 /** 本番か練習試合か。練習試合ではお金が動かず、空いた席にBotが座る */
-export type RoomKind = "real" | "practice";
+/** real：本番／practice：練習試合（Bot入り、お金は動かない）／tutorial：チュートリアル（Bot入り、台本どおり。お金は動く） */
+/** 席の名前（画面と同じ「P1〜P4」） */
+const seatLabel = (seat: number): string => `P${seat + 1}`;
+
+export type RoomKind = "real" | "practice" | "tutorial";
 
 /** Botの id の頭につける印（アカウントの id とは重ならない） */
 export const BOT_ID_PREFIX = "bot:";
@@ -188,6 +193,8 @@ export type RoomView =
       isTop: boolean;
       seats: SeatView[];
       vote: VoteView;
+      /** チュートリアルの案内（チュートリアルのときだけ） */
+      tutorial: { text: string } | null;
       last: LastGameView | null;
       finished: FinishedView | null;
     };
@@ -238,6 +245,8 @@ export class Room {
   private pendingVote: { hangedSeat: number | null } | null = null;
   /** この試合で行われた投票（牌譜に残す） */
   private readonly votes: VoteRecord[] = [];
+  /** チュートリアル：このゲームで所持金確認をしたか */
+  private tutorialChecked = false;
 
   constructor(config: RoomConfig = DEFAULT_ROOM_CONFIG, seed = Math.floor(Math.random() * 1e9), kind: RoomKind = "real") {
     this.config = config;
@@ -258,6 +267,53 @@ export class Room {
     this.players.push(newPlayer(id));
     if (this.players.length === this.config.players) this.start(now);
     return ok(undefined);
+  }
+
+  /** チュートリアル：1人とBot3人で始める。台本どおりにしか動かない（tutorial.ts） */
+  startTutorial(id: string, now: number): Result {
+    if (this.kind !== "tutorial") return err("チュートリアルではありません");
+    if (this.phase !== "waiting" || this.players.length > 0) return err("試合はすでに始まっています");
+    this.players.push(newPlayer(id));
+    while (this.players.length < this.config.players) {
+      const p = newPlayer(this.newBotId());
+      p.bot = this.newBot();
+      this.players.push(p);
+    }
+    this.start(now);
+    return ok(undefined);
+  }
+
+  /** チュートリアルで裏切るBotの席（最初に座ったBot） */
+  private betrayerSeat(): number {
+    return this.players.filter((p) => p.bot).sort((a, b) => a.id.localeCompare(b.id))[0]?.seat ?? 0;
+  }
+
+  private tutorialStep(): TutorialStep | null {
+    return this.kind === "tutorial" && this.match ? stepOf(this.match.gamesPlayed) : null;
+  }
+
+  /** チュートリアル：人間の操作が台本どおりか。違えば、何をすればよいかを返す */
+  private tutorialGuard(player: Player, action: "input" | "confirm" | "check" | "propose" | "vote", arg = 0): string | null {
+    const step = this.tutorialStep();
+    if (!step || player.bot || !this.match) return null;
+    const money = this.match.seats[player.seat]?.money ?? 0;
+    const want = step.you === "all" ? money : 0;
+    const betrayer = seatLabel(this.betrayerSeat());
+    switch (action) {
+      case "input":
+        return arg === want ? null : step.you === "all" ? "このゲームは全額を出してください" : "このゲームは0円にしてください";
+      case "check":
+        if (!step.check) return "このゲームでは所持金確認は使いません";
+        return arg === this.betrayerSeat() ? null : `${betrayer} の所持金を確認してください`;
+      case "propose":
+        return "チュートリアルでは、投票の提案はBotがします";
+      case "vote":
+        return arg === this.betrayerSeat() ? null : `${betrayer} に票を入れてください`;
+      case "confirm":
+        if (step.check && !this.tutorialChecked) return `先に ${betrayer} の所持金を確認してください`;
+        if (step.check && this.ballots.get(player.seat) !== this.betrayerSeat()) return `先に ${betrayer} に票を入れてください`;
+        return player.input === want ? null : step.you === "all" ? "全額を出してから確定してください" : "0円にしてから確定してください";
+    }
   }
 
   /** 練習試合：空いた席をBotで埋めて始める（人間が1人以上いるとき） */
@@ -345,6 +401,16 @@ export class Room {
     const bot = player.bot;
     const match = this.match;
     if (!bot || !match || match.seats[player.seat]?.forfeited) return;
+    const step = this.tutorialStep();
+    if (step) {
+      // チュートリアル：台本どおりに出し、人間が確定するまで確定しない
+      const money = match.seats[player.seat]?.money ?? 0;
+      const plan = player.seat === this.betrayerSeat() ? step.betrayer : "all";
+      player.input = plan === "all" ? money : 0;
+      player.confirmed = false;
+      player.botConfirmAt = Number.POSITIVE_INFINITY;
+      return;
+    }
     player.input = bot.decide(botViewOf(this.config.rules, match, player.seat, this.history.at(-1) ?? null));
     player.confirmed = false;
     const { botConfirmMinMs: min, botConfirmMaxMs: max } = this.config;
@@ -371,7 +437,12 @@ export class Room {
     this.proposals.clear();
     this.voteOpen = false;
     this.ballots.clear();
+    this.tutorialChecked = false;
     for (const p of this.players) if (p.bot) this.prepareBot(p, now);
+    // チュートリアル：台本のゲームでは、裏切っていないBot2人が投票を開く
+    if (this.tutorialStep()?.botsVote) {
+      for (const p of this.players.filter((x) => x.bot && x.seat !== this.betrayerSeat()).slice(0, 2)) this.propose(p, true);
+    }
   }
 
   /**
@@ -391,6 +462,10 @@ export class Room {
     if (match.seats[player.seat]?.forfeited) return err("棄権した席は提案できません");
     if (this.voteOpen) return err("投票はもう始まっています");
     if (!player.voteRight) return err("投票権はもう使いました");
+    if (on) {
+      const guard = this.tutorialGuard(player, "propose");
+      if (guard) return err(guard);
+    }
     if (!on) {
       this.proposals.delete(player.seat);
       return ok(undefined);
@@ -421,6 +496,8 @@ export class Room {
     const target = match.seats[targetSeat];
     if (!target || target.forfeited) return err("その席には投票できません");
     if (target.hanged) return err("その席はもう吊られています");
+    const guard = this.tutorialGuard(player, "vote", targetSeat);
+    if (guard) return err(guard);
     this.ballots.set(player.seat, targetSeat);
     return ok(undefined);
   }
@@ -452,6 +529,13 @@ export class Room {
   private botVote(player: Player): void {
     const match = this.match;
     if (!match || this.stage !== "accepting") return;
+    if (this.kind === "tutorial") {
+      // 台本：投票が開いたら、Botは全員、人間に入れる（人間が吊られる）
+      if (!this.voteOpen || this.ballots.has(player.seat)) return;
+      const human = this.players.find((p) => !p.bot)?.seat ?? 0;
+      this.ballots.set(player.seat, human);
+      return;
+    }
     if (!this.voteOpen) {
       const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
       if (broke && player.voteRight && !this.proposals.has(player.seat) && this.rng() < 0.4) this.propose(player, true);
@@ -508,6 +592,8 @@ export class Room {
     if (!r.ok) return r;
     const money = r.value.match.seats[r.value.player.seat]?.money ?? 0;
     if (!Number.isInteger(amount) || amount < 0 || amount > money) return err(`出資額は0〜${money}万の整数です`);
+    const guard = this.tutorialGuard(r.value.player, "input", amount);
+    if (guard) return err(guard);
     r.value.player.input = amount;
     r.value.player.confirmed = false;
     return ok(undefined);
@@ -517,6 +603,10 @@ export class Room {
   confirm(id: string, confirmed = true): Result {
     const r = this.playing(id);
     if (!r.ok) return r;
+    if (confirmed) {
+      const guard = this.tutorialGuard(r.value.player, "confirm");
+      if (guard) return err(guard);
+    }
     if (confirmed && r.value.player.input === null) r.value.player.input = 0;
     r.value.player.confirmed = confirmed;
     return ok(undefined);
@@ -530,6 +620,9 @@ export class Room {
     if (player.moneyChecksLeft <= 0) return err("所持金確認は、この試合ではもう使いました");
     const target = match.seats[targetSeat];
     if (!target || targetSeat === player.seat) return err("確認できない席です");
+    const guard = this.tutorialGuard(player, "check", targetSeat);
+    if (guard) return err(guard);
+    if (this.kind === "tutorial") this.tutorialChecked = true;
     player.moneyChecksLeft--;
     return ok(target.money);
   }
@@ -697,6 +790,7 @@ export class Room {
         myBallot: this.ballots.get(player.seat) ?? null,
         last: this.votes.at(-1) ?? null,
       },
+      tutorial: this.tutorialView(),
       last:
         lastResult && lastMine
           ? {
@@ -745,6 +839,13 @@ export class Room {
   seatAssignments(): { playerId: string; seat: number; bot: boolean }[] {
     if (this.phase === "waiting") return [];
     return this.players.map((p) => ({ playerId: p.id, seat: p.seat, bot: p.bot !== null }));
+  }
+
+  private tutorialView(): { text: string } | null {
+    if (this.kind !== "tutorial" || !this.match) return null;
+    if (this.phase === "finished") return { text: "Drawで試合が終わりました。「ロビーへ」を押してください。" };
+    const step = this.tutorialStep();
+    return step ? { text: fillText(step.text, seatLabel(this.betrayerSeat())) } : null;
   }
 
   /** 試合の結果のまとめ。試合が始まる前は null。途中なら、その時点まで */
