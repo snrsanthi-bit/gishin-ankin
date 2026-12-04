@@ -49,3 +49,52 @@ export type SettlementView = {
 };
 
 export type SeatPlayer = { seat: number; accountId: string };
+
+export type AchievementView = { id: string; name: string; done: boolean };
+
+/** プロフィール（鏡）。本人だけが見る。今の人生の記録だけ */
+export type ProfileView = {
+  /** 純資産 ＝ 現金 ＋ 鉱石の時価 − 借金（万円） */
+  netWorth: number;
+  /** 生存中の人生の中での純資産の順位と、その人数 */
+  rank: number;
+  players: number;
+  /** 生き延びた試合数（1試合＝1日） */
+  days: number;
+  draws: number;
+  /** これまでの最高の純資産（試合ごとの記録は 現金 − 借金） */
+  bestNetWorth: number;
+  /** 試合で持ち帰った最高額 */
+  bestMoneyOut: number;
+  /** 裏切られても信じた回数 */
+  keptFaith: number;
+  achievements: AchievementView[];
+  /** 試合ごとの純資産（現金 − 借金）。人生の軌跡に使う */
+  history: { at: string; netWorth: number }[];
+};
+
+/** 牌譜の一覧の1行 */
+export type RecordSummaryView = {
+  matchId: string;
+  at: string;
+  kind: string;
+  draw: boolean;
+  moneyOut: number;
+  rank: number;
+  /** 自分が吊られたか */
+  hanged: boolean;
+};
+
+/** 牌譜（1試合）。席番号と出資額だけ */
+export type RecordDetailView = {
+  matchId: string;
+  at: string;
+  draw: boolean;
+  mySeat: number;
+  seats: number;
+  /** ゲームごとの席ごとの出資額（棄権した席は null） */
+  contributions: (number | null)[][];
+  /** ゲームごとに全員が全額出資したか */
+  allIn: boolean[];
+  votes: { game: number; hangedSeat: number | null }[];
+};

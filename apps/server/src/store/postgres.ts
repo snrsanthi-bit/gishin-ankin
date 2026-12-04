@@ -382,6 +382,16 @@ class PostgresTx implements Tx {
     );
   }
 
+  async listAllOwnedOres(): Promise<Ore[]> {
+    const r = await this.query<OreRow>("SELECT * FROM ores WHERE state = 'owned'", []);
+    return r.rows.map(toOre);
+  }
+
+  async listAliveLives(): Promise<Life[]> {
+    const r = await this.query<LifeRow>("SELECT * FROM lives WHERE status = 'alive'", []);
+    return r.rows.map(toLife);
+  }
+
   async listOwnedOres(lifeId: string): Promise<Ore[]> {
     const r = await this.query<OreRow>("SELECT * FROM ores WHERE state = 'owned' AND life_id = $1 ORDER BY bought_at, id", [
       lifeId,
@@ -544,6 +554,15 @@ class PostgresTx implements Tx {
       );
       if (s.settlement) await this.setSeatSettlement(s.matchId, s.seat, s.settlement);
     }
+  }
+
+  async listSeatsOfLife(lifeId: string): Promise<MatchSeat[]> {
+    const r = await this.query<SeatRow>(
+      `SELECT s.* FROM match_seats s JOIN matches m ON m.id = s.match_id
+       WHERE s.life_id = $1 ORDER BY m.started_at, m.id`,
+      [lifeId],
+    );
+    return r.rows.map(toSeat);
   }
 
   async getSeats(matchId: string): Promise<MatchSeat[]> {
