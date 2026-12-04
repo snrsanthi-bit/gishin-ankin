@@ -279,18 +279,30 @@ function useSliceFit(width: number, height: number): { scale: number; top: numbe
   return fit;
 }
 
-/** 画像が読み込めるか（public/room/ に置いてあるか） */
-function useImageReady(src: string): boolean {
-  const [ready, setReady] = useState(false);
+/** 一度読み込めた画像（試合から戻ったときに、また待たないように） */
+const loadedImages = new Set<string>();
+
+/**
+ * 部屋の絵の読み込み：loading＝読んでいる／ready＝読めた／missing＝置いていない（開発中など）。
+ * 読んでいる間は仮の絵を出さない（一瞬だけ仮の部屋が見えて、すぐ差し替わるのを避ける）
+ */
+function useImageState(src: string): "loading" | "ready" | "missing" {
+  const [state, setState] = useState<"loading" | "ready" | "missing">(() => (loadedImages.has(src) ? "ready" : "loading"));
   useEffect(() => {
+    if (loadedImages.has(src)) return setState("ready");
     const img = new Image();
-    img.onload = () => setReady(true);
+    img.onload = () => {
+      loadedImages.add(src);
+      setState("ready");
+    };
+    img.onerror = () => setState("missing");
     img.src = src;
     return () => {
       img.onload = null;
+      img.onerror = null;
     };
   }, [src]);
-  return ready;
+  return state;
 }
 
 /**
@@ -317,7 +329,8 @@ function Room({
 }) {
   const [armed, setArmed] = useState<SpotId | null>(null);
   const lastPointer = useRef<string>("mouse");
-  const photo = useImageReady(PHOTO_ROOM.base);
+  const image = useImageState(PHOTO_ROOM.base);
+  const photo = image === "ready";
   const owned = ownedItems(typeof location === "undefined" ? "" : location.search, items, oreKinds);
   const art = photo ? PHOTO_ROOM : PLACEHOLDER_ROOM;
   const night = sky >= 2;
@@ -349,6 +362,9 @@ function Room({
     if (spot.id === "door") onDoor?.();
     else onOpen(spot.id);
   };
+
+  // 絵を読んでいる間は、部屋も家具の名前も出さない（暗い背景だけ）。読めたらふわっと出す
+  if (image === "loading") return null;
 
   return (
     <svg
