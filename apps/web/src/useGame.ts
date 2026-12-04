@@ -38,6 +38,8 @@ export function useGame(onConnectFailed?: () => void) {
   const wanted = useRef(false); // 利用者が「試合を探す」を押していて、つながっていてほしい状態か
   const everOpened = useRef(false); // 「試合を探す」を押してから、一度でもつながったか
   const viewRef = useRef<RoomView | null>(null);
+  /** つないだときに最初に送るもの（チュートリアルを始めるときだけ変わる。入り直しはいつも join） */
+  const firstRef = useRef<ClientMessage>({ type: "join" });
   const failedRef = useRef(onConnectFailed);
   failedRef.current = onConnectFailed;
 
@@ -51,8 +53,8 @@ export function useGame(onConnectFailed?: () => void) {
       opened = true;
       everOpened.current = true;
       setStatus("open");
-      const msg: ClientMessage = { type: "join" };
-      sock.send(JSON.stringify(msg));
+      sock.send(JSON.stringify(firstRef.current));
+      firstRef.current = { type: "join" };
     };
     sock.onmessage = (e: MessageEvent<string>) => {
       const msg = JSON.parse(e.data) as ServerMessage;
@@ -162,7 +164,8 @@ export function useGame(onConnectFailed?: () => void) {
     };
   }, []);
 
-  const start = useCallback(() => {
+  const start = useCallback((first: ClientMessage = { type: "join" }) => {
+    firstRef.current = first;
     wanted.current = true;
     everOpened.current = false;
     setStatus("connecting");

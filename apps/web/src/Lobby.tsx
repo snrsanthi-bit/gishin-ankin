@@ -33,6 +33,8 @@ export function Lobby(props: {
   queue: QueueView | null;
   error: string | null;
   onStart: () => void;
+  /** チュートリアルを始める */
+  onTutorial: () => void;
   onCancel: () => void;
   onPractice: () => void;
   onLogout: () => void;
@@ -55,7 +57,7 @@ export function Lobby(props: {
         items={life?.items ?? []}
         oreKinds={[...new Set(life?.ores.map((o) => o.kind) ?? [])]}
         shelfNote={oreGain === null ? undefined : signedMan(oreGain)}
-        onDoor={searching ? undefined : props.onStart}
+        onDoor={searching || life?.tutorial ? undefined : props.onStart}
         onOpen={(id) => {
           if (id === "pc" || id === "shelf" || id === "mirror" || id === "ledger") setOpen(id);
         }}
@@ -67,17 +69,47 @@ export function Lobby(props: {
         <OreMarket life={life} onBuy={props.onBuyOre} onSell={props.onSellOre} onClose={() => setOpen(null)} />
       )}
       <TopHud me={props.me} life={life} onLogout={props.onLogout} />
-      <JoinBar
-        life={life}
-        searching={searching}
-        search={props.search}
-        queue={props.queue}
-        error={props.error}
-        onStart={props.onStart}
-        onCancel={props.onCancel}
-        onPractice={props.onPractice}
-      />
+      {life?.tutorial ? (
+        <TutorialBar stage={life.tutorial} searching={searching} error={props.error} onStart={props.onTutorial} />
+      ) : (
+        <JoinBar
+          life={life}
+          searching={searching}
+          search={props.search}
+          queue={props.queue}
+          error={props.error}
+          onStart={props.onStart}
+          onCancel={props.onCancel}
+          onPractice={props.onPractice}
+        />
+      )}
     </main>
+  );
+}
+
+/**
+ * チュートリアルの案内（新しい人生の最初）。試合を終えたら、パソコンで鏡を買うまで本番には入れない。
+ * スキップはない（人生が終わるたびにやり直すことも、人生終了の重みの一部。チュートリアル設計）
+ */
+function TutorialBar(props: { stage: "match" | "mirror"; searching: boolean; error: string | null; onStart: () => void }) {
+  return (
+    <footer className="room-bar tutorial-bar">
+      {props.stage === "match" ? (
+        <>
+          <span className="tutorial-text">
+            新しい人生が始まりました。まずはチュートリアルの試合で、遊び方を覚えましょう（参加費100万。結果は人生のお金に入ります）。
+          </span>
+          <button className="primary" disabled={props.searching} onClick={props.onStart}>
+            チュートリアルを始める
+          </button>
+        </>
+      ) : (
+        <span className="tutorial-text">
+          試合の結果が人生のお金に入りました。最後に、部屋のパソコン（通販）で鏡を買いましょう。鏡には、今の人生の記録が映ります。
+        </span>
+      )}
+      {props.error && <span className="error-text">{props.error}</span>}
+    </footer>
   );
 }
 

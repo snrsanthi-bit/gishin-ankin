@@ -99,7 +99,8 @@ export function App() {
           search={g.view ? { joined: g.view.joined, players: g.view.players } : null}
           queue={g.queue}
           error={g.error}
-          onStart={g.start}
+          onStart={() => g.start()}
+          onTutorial={() => g.start({ type: "tutorial" })}
           onCancel={toLobby}
           onPractice={() => g.send({ type: "practice" })}
           onLogout={() => void auth.logout()}
@@ -278,13 +279,19 @@ function Table(props: {
               プール {man(view.poolYen)}
             </span>
           )}
-          {view.phase === "playing" && view.stage === "accepting" && (
+          {view.phase === "playing" && view.stage === "accepting" && view.kind !== "tutorial" && (
             <TimerRing deadline={view.deadline} thinkMs={view.thinkMs} now={now} />
           )}
           {view.phase === "playing" && view.stage === "revealing" && <Tallying />}
         </div>
         <Chat messages={props.chat} mySeat={view.you.seat} onSend={props.sendChat} />
         <VoteBar view={view} send={send} />
+        {view.tutorial && (
+          <p className="tutorial-guide" role="status">
+            <span className="tutorial-tag">チュートリアル</span>
+            {view.tutorial.text}
+          </p>
+        )}
       </section>
 
       <section className="area-me">
@@ -702,6 +709,10 @@ function Finished(props: { view: MatchView; send: Send; settlement: SettlementVi
         <button onClick={() => setShowRecord((s) => !s)}>{showRecord ? "牌譜を閉じる" : "牌譜を見る"}</button>
         {practice ? (
           <span className="hint">次の練習試合がまもなく始まります</span>
+        ) : view.kind === "tutorial" ? (
+          <button className="primary" onClick={props.onLobby} disabled={!settlement}>
+            ロビーへ
+          </button>
         ) : ended ? (
           <button className="primary" onClick={props.onLobby}>
             人生の結果へ
