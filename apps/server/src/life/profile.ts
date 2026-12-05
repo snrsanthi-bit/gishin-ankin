@@ -79,7 +79,7 @@ export class ProfileService {
       const mine = netWorth(life, oresOf(life.id), prices);
       const others = (await tx.listAliveLives()).map((l) => netWorth(l, oresOf(l.id), prices));
       const rank = 1 + others.filter((w) => w > mine).length;
-      return { rank, players: others.length, ...(await this.lifeRecord(tx, life, mine)) };
+      return { rank, players: others.length, praises: await tx.countPraisesTo(accountId), ...(await this.lifeRecord(tx, life, mine)) };
     });
   }
 
@@ -105,7 +105,7 @@ export class ProfileService {
   }
 
   /** 人生の記録（プロフィールと軌跡で共通）。current は今の純資産 */
-  private async lifeRecord(tx: Tx, life: Life, current: number): Promise<Omit<ProfileView, "rank" | "players">> {
+  private async lifeRecord(tx: Tx, life: Life, current: number): Promise<Omit<ProfileView, "rank" | "players" | "praises">> {
     const mine = current;
     {
       const seats = await this.finishedSeats(tx, life.id);

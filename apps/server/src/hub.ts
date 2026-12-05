@@ -30,6 +30,8 @@ export interface LifeGate {
   startMatch(matchId: string, kind: "real" | "tutorial", players: readonly SeatPlayer[], now: Date): Promise<void>;
   finishMatch(matchId: string, summary: MatchSummary, now: Date): Promise<Map<string, SettlementView> | null>;
   saveChat(chat: ChatToSave): Promise<void>;
+  /** 賞賛・通報を記録する。できなければ理由 */
+  react?(kind: "praise" | "report", matchId: string, from: string, to: string, seat: number, now: Date): Promise<string | null>;
   /** 練習試合の記録（お金は動かない。チャットを残すため） */
   startPractice(matchId: string, seats: readonly { seat: number; accountId: string | null }[], now: Date): Promise<void>;
   finishPractice(matchId: string, summary: MatchSummary, now: Date): Promise<void>;
@@ -171,6 +173,9 @@ export class Hub {
     if (!room) return send(conn, { type: "error", message: "先に入室してください" });
 
     switch (msg.type) {
+      case "praise":
+      case "report":
+        return this.react(conn, id, room, msg.type, msg.seat, now);
       case "input": {
         const r = room.setInput(id, msg.amount);
         if (!r.ok) return send(conn, { type: "error", message: r.error });
@@ -589,6 +594,27 @@ export class Hub {
         if (ok) await life.finishPractice(matchId, summary, new Date(now));
       }),
     );
+  }
+
+  /**
+   * 賞賛・通報：試合中か、試合後の結果発表中に、同じ部屋の人間へ送る（Botには送れない）。
+   * 送られたことは相手に知らせない
+   */
+  private async react(conn: Conn, id: string, room: Room, kind: "praise" | "report", seat: number, now: number): Promise<void> {
+    if (room.phase === "waiting") return send(conn, { type: "error", message: "試合が始まってから送れます" });
+    const target = room.seatAssignments().find((a) => a.seat === seat);
+    if (!target) return send(conn, { type: "error", message: "その席はありません" });
+    if (target.playerId === id) return send(conn, { type: "error", message: "自分には送れません" });
+    if (target.bot) return send(conn, { type: "error", message: "Botには送れません" });
+    if (!this.life?.react) return send(conn, { type: "reacted", kind, seat });
+    let error: string | null;
+    try {
+      error = await this.life.react(kind, this.matchId(room), id, target.playerId, seat, new Date(now));
+    } catch (e) {
+      console.error(e);
+      error = "サーバーで問題が起きました";
+    }
+    send(conn, error ? { type: "error", message: error } : { type: "reacted", kind, seat });
   }
 
   private matchId(room: Room): string {
