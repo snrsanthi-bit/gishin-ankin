@@ -1552,3 +1552,107 @@ button.danger {
 .seat-actions .icon-btn:disabled {
   opacity: 0.4;
 }
+
+/* 遊び方・規約・クレジット */
+.help {
+  width: min(680px, 94vw);
+  max-height: 88vh;
+}
+.help-tabs {
+  display: flex;
+  gap: 6px;
+}
+.help-tabs .on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.help-body {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.help-article {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  line-height: 1.75;
+}
+.help-article section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.help-article h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--accent);
+}
+.help-article p,
+.help-article ul {
+  margin: 0;
+}
+.help-article ul {
+  padding-left: 1.2em;
+}
+.help-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.help-fig {
+  width: min(320px, 100%);
+  height: auto;
+  align-self: center;
+}
+.help-fig.small {
+  width: 200px;
+}
+.fig-box {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.fig-box.zero {
+  stroke: var(--line);
+  stroke-dasharray: 4 3;
+}
+.fig-pot {
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.fig-arrow {
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.fig-text {
+  fill: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.fig-text.strong {
+  font-weight: 700;
+}
+.fig-lamp {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.fig-lamp.on {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+.help-links {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+}
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+button.link:hover {
+  color: var(--text);
+}

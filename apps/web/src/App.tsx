@@ -6,6 +6,7 @@
  * - 状態は文字ではなく、形（封筒・ランプ・輪）で見せる。説明はカーソルを合わせたときだけ
  * 動き・音・カットインはまだ入れていない（次の作業）
  */
+import { Help, type HelpTab } from "./Help.tsx";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
 import { useGame, type Invite, type MoneyCheck, type Status } from "./useGame.ts";
@@ -197,7 +198,29 @@ function Login(props: { options: AuthOptions; error: string | null; onDevLogin: 
       )}
       {!options.dev && !options.discord && <p className="hint">ログインの準備中です</p>}
       {props.error && <p className="hint error-text">{props.error}</p>}
+      <HelpLinks />
     </main>
+  );
+}
+
+/** ログインの画面の下：遊び方・規約・クレジット */
+function HelpLinks() {
+  const [open, setOpen] = useState<HelpTab | null>(null);
+  return (
+    <>
+      <nav className="help-links">
+        <button className="link" onClick={() => setOpen("rules")}>
+          遊び方
+        </button>
+        <button className="link" onClick={() => setOpen("terms")}>
+          規約
+        </button>
+        <button className="link" onClick={() => setOpen("credits")}>
+          クレジット
+        </button>
+      </nav>
+      {open && <Help initial={open} onClose={() => setOpen(null)} />}
+    </>
   );
 }
 
@@ -240,6 +263,7 @@ function Table(props: {
   const practice = view.kind === "practice";
   const now = useServerNow(props.offset);
   const [, left, top, right] = clockwise(view.seats, view.you.seat);
+  const [help, setHelp] = useState(false);
 
   return (
     <main className="table">
@@ -247,6 +271,9 @@ function Table(props: {
         <span className="logo small">疑心暗金</span>
         <GameMarks outcomes={view.outcomes} total={view.gamesPerMatch} current={view.game} finished={view.phase === "finished"} />
         <span className="bar-right">
+          <button className="small" onClick={() => setHelp(true)} title="遊び方・規約" aria-label="遊び方・規約">
+            ？
+          </button>
           {props.status === "reconnecting" && <span className="badge warn">再接続中…</span>}
           {practice && (
             <>
@@ -301,6 +328,7 @@ function Table(props: {
         <MyArea view={view} send={send} settlement={props.settlement} onLobby={props.onLobby} />
         {props.error && <p className="toast">{props.error}</p>}
       </section>
+      {help && <Help onClose={() => setHelp(false)} />}
     </main>
   );
 }
