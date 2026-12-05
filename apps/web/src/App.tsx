@@ -310,37 +310,37 @@ function Table(props: {
  * 通報は運営が目で確かめる。ゲーム内の嘘（「出す」と言って出さない）やチーミングは違反ではない
  */
 function Reactions({ seat, reacted, send }: { seat: number; reacted: string[]; send: Send }) {
-  const [confirming, setConfirming] = useState(false);
   const praised = reacted.includes(`praise:${seat}`);
   const reported = reacted.includes(`report:${seat}`);
   return (
-    <details className="fold reactions">
-      <summary title="賞賛・通報" aria-label="賞賛・通報">
-        …
-      </summary>
-      <button className="small" disabled={praised} onClick={() => send({ type: "praise", seat })} title="いい振る舞いをたたえる（相手には誰からかは分かりません）">
-        {praised ? "👏 賞賛しました" : "👏 賞賛"}
+    <>
+      <button
+        className={`icon-btn ${praised ? "done" : ""}`}
+        disabled={praised}
+        onClick={() => send({ type: "praise", seat })}
+        title={praised ? "賞賛しました" : "賞賛する（いい振る舞いをたたえる。誰からかは相手に分かりません）"}
+        aria-label={praised ? "賞賛しました" : "賞賛する"}
+      >
+        👏
       </button>
       {reported ? (
-        <button className="small" disabled>
-          ⚑ 通報しました
+        <button className="icon-btn done" disabled title="通報しました" aria-label="通報しました">
+          ⚑
         </button>
-      ) : confirming ? (
-        <span className="report-confirm">
-          <span className="hint">暴言や個人情報など、規約に反するチャットを運営に知らせます。ゲーム内の嘘やチーミングは違反ではありません。</span>
-          <button className="small danger" onClick={() => send({ type: "report", seat })}>
-            通報する
-          </button>
-          <button className="small" onClick={() => setConfirming(false)}>
-            やめる
-          </button>
-        </span>
       ) : (
-        <button className="small" onClick={() => setConfirming(true)}>
-          ⚑ 通報
-        </button>
+        <details className="fold report">
+          <summary className="icon-btn" title="通報する" aria-label="通報する">
+            ⚑
+          </summary>
+          <span className="report-confirm">
+            <span className="hint">暴言や個人情報など、規約に反するチャットを運営に知らせます。ゲーム内の嘘やチーミングは違反ではありません。</span>
+            <button className="small danger" onClick={() => send({ type: "report", seat })}>
+              通報する
+            </button>
+          </span>
+        </details>
       )}
-    </details>
+    </>
   );
 }
 
@@ -533,17 +533,19 @@ function Seat({
           {voted ? "🗳 投票済み" : "🗳 吊る"}
         </button>
       )}
-      {!seat.bot && <Reactions seat={seat.seat} reacted={reacted} send={send} />}
-      {canCheck && (
-        <details className="fold">
-          <summary title="所持金を確認" aria-label="所持金を確認">
-            🔍
-          </summary>
-          <button className="small" onClick={() => send({ type: "checkMoney", seat: seat.seat })}>
-            所持金を確認（残り{view.you.moneyChecksLeft}回）
-          </button>
-        </details>
-      )}
+      <div className="seat-actions">
+        {canCheck && (
+          <details className="fold">
+            <summary className="icon-btn" title="所持金を確認" aria-label="所持金を確認">
+              🔍
+            </summary>
+            <button className="small" onClick={() => send({ type: "checkMoney", seat: seat.seat })}>
+              所持金を確認（残り{view.you.moneyChecksLeft}回）
+            </button>
+          </details>
+        )}
+        {!seat.bot && <Reactions seat={seat.seat} reacted={reacted} send={send} />}
+      </div>
     </div>
   );
 }

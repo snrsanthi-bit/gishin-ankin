@@ -1493,15 +1493,45 @@ input.invalid {
   }
 }
 
-/* 賞賛・通報 */
-.reactions summary {
-  letter-spacing: 0.1em;
+/* 席の操作（所持金確認・賞賛・通報）：アイコンを横に並べ、触れると名前を出す */
+.seat-actions {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  list-style: none;
+}
+.icon-btn::-webkit-details-marker {
+  display: none;
+}
+.icon-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.icon-btn.done,
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .report-confirm {
   display: flex;
   flex-direction: column;
   gap: 6px;
   max-width: 16em;
+  margin-top: 6px;
 }
 .report-confirm .hint {
   font-size: 0.75rem;
@@ -1510,4 +1540,15 @@ input.invalid {
 button.danger {
   border-color: var(--bad);
   color: var(--bad);
+}
+.seat-actions .icon-btn {
+  opacity: 0.75;
+}
+.seat-actions .icon-btn:hover:not(:disabled),
+.seat-actions .fold[open] > .icon-btn {
+  opacity: 1;
+}
+.seat-actions .icon-btn.done,
+.seat-actions .icon-btn:disabled {
+  opacity: 0.4;
 }
