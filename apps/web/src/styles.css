@@ -1492,3 +1492,22 @@ input.invalid {
     animation: none;
   }
 }
+
+/* 賞賛・通報 */
+.reactions summary {
+  letter-spacing: 0.1em;
+}
+.report-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 16em;
+}
+.report-confirm .hint {
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+button.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}

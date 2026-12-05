@@ -24,6 +24,8 @@ export function useGame(onConnectFailed?: () => void) {
   const [status, setStatus] = useState<Status>("idle");
   const [view, setView] = useState<RoomView | null>(null);
   const [checks, setChecks] = useState<MoneyCheck[]>([]);
+  /** この試合で送った賞賛・通報（"praise:2" のような形） */
+  const [reacted, setReacted] = useState<string[]>([]);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   /** 試合後の処理の結果（利息・返済・次の参加費）。試合が終わって少しあとに届く */
   const [settlement, setSettlement] = useState<SettlementView | null>(null);
@@ -73,6 +75,7 @@ export function useGame(onConnectFailed?: () => void) {
               (msg.view.game < prev.game || prev.phase === "finished" || msg.view.kind !== prev.kind));
           if (newMatch) {
             setChecks([]);
+            setReacted([]);
             setChat([]);
             setSettlement(null);
           }
@@ -91,6 +94,9 @@ export function useGame(onConnectFailed?: () => void) {
           break;
         case "chatHistory":
           setChat(msg.messages);
+          break;
+        case "reacted":
+          setReacted((r) => [...r, `${msg.kind}:${msg.seat}`]);
           break;
         case "settlement":
           setSettlement(msg.settlement);
@@ -211,5 +217,5 @@ export function useGame(onConnectFailed?: () => void) {
     [send],
   );
 
-  return { status, view, checks, chat, settlement, error, offset, queue, invite, start, stop, send, sendChat, answerInvite };
+  return { status, view, checks, reacted, chat, settlement, error, offset, queue, invite, start, stop, send, sendChat, answerInvite };
 }
