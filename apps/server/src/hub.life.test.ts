@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { Hub, type Conn, type LifeGate } from "./hub.ts";
 import { Archive } from "./life/archive.ts";
 import { LifeService } from "./life/service.ts";
+import { Moderation } from "./life/moderation.ts";
 import type { ServerMessage } from "./protocol.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -35,6 +36,7 @@ async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) 
   const store = new MemoryStore();
   const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules, { startCash: 300, starterItems: ["mirror"], tutorial: false });
   const archive = new Archive(store);
+  const moderation = new Moderation(store);
   await store.tx(async (tx) => {
     for (const id of IDS) await tx.createAccount({ id, discordId: `dev:${id}`, displayName: id, createdAt: new Date(T0) });
   });
@@ -47,6 +49,7 @@ async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) 
     startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
     finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
+    react: (kind, matchId, from, to, seat, now) => moderation.react(kind, matchId, from, to, seat, now),
   };
   const hub = new Hub({
     seed: 1,
@@ -243,4 +246,28 @@ test("チュートリアル：参加費を払って台本どおりに遊び、Dr
   assert.equal(hub.isQueued("a"), false);
   await send({ type: "join" });
   assert.equal(c.last("error")?.message, "先にパソコン（通販）で鏡を買ってください");
+});
+
+test("賞賛・通報：同じ部屋の人間へ、1試合につき相手1人へ1回まで。自分には送れない", async () => {
+  const { hub, conns, send, store } = await setup();
+  for (const c of conns) await send(c, { type: "join" });
+  await hub.idle();
+  const a = conns[0];
+  assert.ok(a);
+  const v = a.last("view")?.view;
+  assert.ok(v && v.phase === "playing");
+  const other = v.seats.find((s) => s.seat !== v.you.seat)?.seat ?? 0;
+
+  await send(a, { type: "praise", seat: other });
+  assert.deepEqual(a.inbox.at(-1), { type: "reacted", kind: "praise", seat: other });
+  await send(a, { type: "praise", seat: other });
+  assert.equal(a.last("error")?.message, "この試合では、もう賞賛しています");
+  await send(a, { type: "report", seat: other });
+  assert.deepEqual(a.inbox.at(-1), { type: "reacted", kind: "report", seat: other });
+  await send(a, { type: "report", seat: v.you.seat });
+  assert.equal(a.last("error")?.message, "自分には送れません");
+
+  const target = IDS.find((id) => conns.find((c) => c.id === id)?.last("view")?.view.phase === "playing" && (conns.find((c) => c.id === id)?.last("view")?.view as { you: { seat: number } }).you.seat === other);
+  assert.ok(target);
+  assert.equal(await store.tx((tx) => tx.countPraisesTo(target)), 1);
 });

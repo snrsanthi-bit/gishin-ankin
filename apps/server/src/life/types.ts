@@ -61,6 +61,8 @@ export type ProfileView = {
   /** 生存中の人生の中での純資産の順位と、その人数 */
   rank: number;
   players: number;
+  /** 受けた賞賛の数（人生をまたいで数える。本人にだけ見せる） */
+  praises: number;
   /** 生き延びた試合数（1試合＝1日） */
   days: number;
   draws: number;
@@ -102,7 +104,7 @@ export type RecordDetailView = {
 };
 
 /** 人生の軌跡：人生が終わったとき、記録を消す前に1回だけ見せる */
-export type TrajectoryView = Omit<ProfileView, "rank" | "players"> & {
+export type TrajectoryView = Omit<ProfileView, "rank" | "players" | "praises"> & {
   startedAt: string;
   endedAt: string;
   /** 人生が終わった試合のあと：現金・借金・払えなかった次の参加費 */

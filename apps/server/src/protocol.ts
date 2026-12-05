@@ -28,6 +28,9 @@ export type ClientMessage =
   | { type: "practice" }
   /** チュートリアルを始める（新しい人生の最初に1回） */
   | { type: "tutorial" }
+  /** 賞賛・通報（試合中か結果発表中。1試合につき相手1人へ1回まで） */
+  | { type: "praise"; seat: number }
+  | { type: "report"; seat: number }
   /** 本番の待ち行列から出る（練習していれば、練習だけ続く） */
   | { type: "leaveQueue" }
   /** 練習試合を棄権する（本番では使えない） */
@@ -80,6 +83,8 @@ export type ServerMessage =
   | { type: "inviteClosed"; result: "started" | "returned" | "removed" }
   /** 部屋から外された（試合を始められなかったなど）。タイトルに戻る */
   | { type: "left" }
+  /** 賞賛・通報を受け付けた */
+  | { type: "reacted"; kind: "praise" | "report"; seat: number }
   | { type: "error"; message: string };
 
 /** 受け取った文字列を ClientMessage として読む。形がおかしければ null */
@@ -111,6 +116,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return { type: "practice" };
     case "tutorial":
       return { type: "tutorial" };
+    case "praise":
+    case "report":
+      return typeof m["seat"] === "number" && Number.isInteger(m["seat"]) ? { type: m["type"], seat: m["seat"] } : null;
     case "leaveQueue":
       return { type: "leaveQueue" };
     case "forfeit":

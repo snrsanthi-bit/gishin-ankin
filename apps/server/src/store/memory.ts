@@ -19,6 +19,8 @@ import {
   type Store,
   type LifeItem,
   type Ore,
+  type Praise,
+  type Report,
   type OreMarketRow,
   type OreState,
   type Tx,
@@ -37,6 +39,8 @@ type State = {
   ores: Map<string, Ore>;
   market: Map<string, OreMarketRow>;
   quotes: Map<string, Map<string, number>>;
+  praises: Praise[];
+  reports: Report[];
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -56,6 +60,8 @@ function emptyState(): State {
     ores: new Map(),
     market: new Map(),
     quotes: new Map(),
+    praises: [],
+    reports: [],
   };
 }
 
@@ -238,6 +244,29 @@ class MemoryTx implements Tx {
   async setQuote(lifeId: string, prices: ReadonlyMap<string, number>): Promise<void> {
     if (!this.s.lives.has(lifeId)) throw new StoreConflictError("life_quotes_life_id_fkey");
     this.s.quotes.set(lifeId, new Map(prices));
+  }
+
+  private checkReaction(r: { matchId: string; fromAccount: string; toAccount: string }, list: readonly Praise[] | readonly Report[], name: string): void {
+    if (!this.s.matches.has(r.matchId)) throw new StoreConflictError(`${name}_match_id_fkey`);
+    if (!this.s.accounts.has(r.fromAccount) || !this.s.accounts.has(r.toAccount)) throw new StoreConflictError(`${name}_account_fkey`);
+    if (r.fromAccount === r.toAccount) throw new StoreConflictError(`${name}_check`);
+    if (list.some((x) => x.matchId === r.matchId && x.fromAccount === r.fromAccount && x.toAccount === r.toAccount)) {
+      throw new StoreConflictError(`${name}_pkey`);
+    }
+  }
+
+  async addPraise(p: Praise): Promise<void> {
+    this.checkReaction(p, this.s.praises, "praises");
+    this.s.praises.push(copy(p));
+  }
+
+  async addReport(r: Report): Promise<void> {
+    this.checkReaction(r, this.s.reports, "reports");
+    this.s.reports.push(copy(r));
+  }
+
+  async countPraisesTo(accountId: string): Promise<number> {
+    return this.s.praises.filter((p) => p.toAccount === accountId).length;
   }
 
   async getLife(id: string): Promise<Life | null> {

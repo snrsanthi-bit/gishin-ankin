@@ -25,6 +25,7 @@ import { Hub, type Conn } from "./hub.ts";
 import { Archive } from "./life/archive.ts";
 import { LifeService } from "./life/service.ts";
 import { ProfileService } from "./life/profile.ts";
+import { Moderation } from "./life/moderation.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -59,6 +60,7 @@ const discord = discordConfig ? new DiscordOAuth(discordConfig) : null;
 const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
 const profiles = new ProfileService(store);
 const archive = new Archive(store);
+const moderation = new Moderation(store);
 
 // 前回止まったときに終わっていなかった試合を無効にし、入場前の状態に戻す
 const voided = await lives.voidUnfinished(new Date());
@@ -74,6 +76,7 @@ const hub = new Hub({
     startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
     finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
+    react: (kind, matchId, from, to, seat, now) => moderation.react(kind, matchId, from, to, seat, now),
   },
 });
 

@@ -224,6 +224,22 @@ export function storeContract(name: string, factory: StoreFactory): void {
         assert.deepEqual([quote.get("gold"), quote.get("copper")], [90, 25]);
       });
 
+      test("賞賛・通報：同じ試合で同じ相手へは1回まで。自分には送れない", async () => {
+        await seed(2);
+        const t = new Date(Date.UTC(2026, 0, 1));
+        await store.tx((tx) =>
+          tx.createMatch(match("mr")),
+        );
+        const praise = { matchId: "mr", fromAccount: "acc-1", toAccount: "acc-2", createdAt: t };
+        await store.tx((tx) => tx.addPraise(praise));
+        await assert.rejects(store.tx((tx) => tx.addPraise(praise)), conflict);
+        await assert.rejects(store.tx((tx) => tx.addPraise({ ...praise, toAccount: "acc-1" })), conflict);
+        assert.equal(await store.tx((tx) => tx.countPraisesTo("acc-2")), 1);
+        const report = { matchId: "mr", fromAccount: "acc-1", toAccount: "acc-2", seat: 1, status: "open" as const, decision: null, createdAt: t, resolvedAt: null };
+        await store.tx((tx) => tx.addReport(report));
+        await assert.rejects(store.tx((tx) => tx.addReport(report)), conflict);
+      });
+
       test("生存中の人生は、1アカウントにつき1つだけ", async () => {
         await seed(1);
         await assert.rejects(

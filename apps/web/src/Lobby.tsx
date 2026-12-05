@@ -879,6 +879,8 @@ function Profile({ onClose }: { onClose: () => void }) {
               <dd>{p.draws}回</dd>
               <dt title="全額を出したのに崩れたゲームの次も、全額を出した回数">裏切られても信じた</dt>
               <dd>{p.keptFaith}回</dd>
+              <dt title="ほかのプレイヤーから受けた賞賛（人生が終わっても消えません）">受けた賞賛</dt>
+              <dd>{p.praises}回</dd>
             </dl>
             <p className="shop-sub">実績</p>
             <ul className="achievements">

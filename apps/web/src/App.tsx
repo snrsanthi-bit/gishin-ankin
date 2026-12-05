@@ -118,6 +118,7 @@ export function App() {
         view={g.view}
         offset={g.offset}
         checks={g.checks}
+        reacted={g.reacted}
         chat={g.chat}
         error={g.error}
         status={g.status}
@@ -224,6 +225,8 @@ function Table(props: {
   view: MatchView;
   offset: number;
   checks: MoneyCheck[];
+  /** この試合で送った賞賛・通報（"praise:2" のような形） */
+  reacted: string[];
   chat: ChatMessage[];
   error: string | null;
   status: Status;
@@ -267,9 +270,9 @@ function Table(props: {
         </span>
       </header>
 
-      <div className="area-top">{top && <Seat seat={top} view={view} checks={props.checks} send={send} />}</div>
-      <div className="area-left">{left && <Seat seat={left} view={view} checks={props.checks} send={send} />}</div>
-      <div className="area-right">{right && <Seat seat={right} view={view} checks={props.checks} send={send} />}</div>
+      <div className="area-top">{top && <Seat seat={top} view={view} checks={props.checks} reacted={props.reacted} send={send} />}</div>
+      <div className="area-left">{left && <Seat seat={left} view={view} checks={props.checks} reacted={props.reacted} send={send} />}</div>
+      <div className="area-right">{right && <Seat seat={right} view={view} checks={props.checks} reacted={props.reacted} send={send} />}</div>
 
       <section className="area-center">
         <div className="center-head">
@@ -299,6 +302,45 @@ function Table(props: {
         {props.error && <p className="toast">{props.error}</p>}
       </section>
     </main>
+  );
+}
+
+/**
+ * 賞賛・通報（試合中か結果発表中。1試合につき相手1人へ1回まで）。送ったことは相手に知らせない。
+ * 通報は運営が目で確かめる。ゲーム内の嘘（「出す」と言って出さない）やチーミングは違反ではない
+ */
+function Reactions({ seat, reacted, send }: { seat: number; reacted: string[]; send: Send }) {
+  const praised = reacted.includes(`praise:${seat}`);
+  const reported = reacted.includes(`report:${seat}`);
+  return (
+    <>
+      <button
+        className={`icon-btn ${praised ? "done" : ""}`}
+        disabled={praised}
+        onClick={() => send({ type: "praise", seat })}
+        title={praised ? "賞賛しました" : "賞賛する（いい振る舞いをたたえる。誰からかは相手に分かりません）"}
+        aria-label={praised ? "賞賛しました" : "賞賛する"}
+      >
+        👏
+      </button>
+      {reported ? (
+        <button className="icon-btn done" disabled title="通報しました" aria-label="通報しました">
+          ⚑
+        </button>
+      ) : (
+        <details className="fold report">
+          <summary className="icon-btn" title="通報する" aria-label="通報する">
+            ⚑
+          </summary>
+          <span className="report-confirm">
+            <span className="hint">暴言や個人情報など、規約に反するチャットを運営に知らせます。ゲーム内の嘘やチーミングは違反ではありません。</span>
+            <button className="small danger" onClick={() => send({ type: "report", seat })}>
+              通報する
+            </button>
+          </span>
+        </details>
+      )}
+    </>
   );
 }
 
@@ -439,7 +481,19 @@ function seatState(s: SeatView, playing: boolean): { icon: string; label: string
   return { icon: "", label: playing ? "考え中" : "", cls: "" };
 }
 
-function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; checks: MoneyCheck[]; send: Send }) {
+function Seat({
+  seat,
+  view,
+  checks,
+  reacted,
+  send,
+}: {
+  seat: SeatView;
+  view: MatchView;
+  checks: MoneyCheck[];
+  reacted: string[];
+  send: Send;
+}) {
   const state = seatState(seat, view.phase === "playing");
   const mine = checks.filter((c) => c.seat === seat.seat);
   const canCheck =
@@ -479,16 +533,19 @@ function Seat({ seat, view, checks, send }: { seat: SeatView; view: MatchView; c
           {voted ? "🗳 投票済み" : "🗳 吊る"}
         </button>
       )}
-      {canCheck && (
-        <details className="fold">
-          <summary title="所持金を確認" aria-label="所持金を確認">
-            🔍
-          </summary>
-          <button className="small" onClick={() => send({ type: "checkMoney", seat: seat.seat })}>
-            所持金を確認（残り{view.you.moneyChecksLeft}回）
-          </button>
-        </details>
-      )}
+      <div className="seat-actions">
+        {canCheck && (
+          <details className="fold">
+            <summary className="icon-btn" title="所持金を確認" aria-label="所持金を確認">
+              🔍
+            </summary>
+            <button className="small" onClick={() => send({ type: "checkMoney", seat: seat.seat })}>
+              所持金を確認（残り{view.you.moneyChecksLeft}回）
+            </button>
+          </details>
+        )}
+        {!seat.bot && <Reactions seat={seat.seat} reacted={reacted} send={send} />}
+      </div>
     </div>
   );
 }

@@ -11,6 +11,8 @@ import {
   type Life,
   type LifeItem,
   type Ore,
+  type Praise,
+  type Report,
   type OreMarketRow,
   type OreState,
   type Match,
@@ -73,7 +75,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -451,6 +453,28 @@ class PostgresTx implements Tx {
         [lifeId, kind, price],
       );
     }
+  }
+
+  async addPraise(p: Praise): Promise<void> {
+    await this.query("INSERT INTO praises (match_id, from_account, to_account, created_at) VALUES ($1, $2, $3, $4)", [
+      p.matchId,
+      p.fromAccount,
+      p.toAccount,
+      p.createdAt,
+    ]);
+  }
+
+  async addReport(r: Report): Promise<void> {
+    await this.query(
+      `INSERT INTO reports (match_id, from_account, to_account, seat, status, decision, created_at, resolved_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [r.matchId, r.fromAccount, r.toAccount, r.seat, r.status, r.decision, r.createdAt, r.resolvedAt],
+    );
+  }
+
+  async countPraisesTo(accountId: string): Promise<number> {
+    const r = await this.one<{ n: number }>("SELECT count(*)::int AS n FROM praises WHERE to_account = $1", [accountId]);
+    return r?.n ?? 0;
   }
 
   async getLife(id: string): Promise<Life | null> {

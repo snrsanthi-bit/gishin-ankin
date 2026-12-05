@@ -143,6 +143,21 @@ export type ChatRecord = {
   createdAt: Date;
 };
 
+/** 賞賛（記録して本人に表示するだけ。処分の判断には使わない） */
+export type Praise = { matchId: string; fromAccount: string; toAccount: string; createdAt: Date };
+
+/** 通報（運営が目で見て判断する） */
+export type Report = {
+  matchId: string;
+  fromAccount: string;
+  toAccount: string;
+  seat: number;
+  status: "open" | "resolved";
+  decision: string | null;
+  createdAt: Date;
+  resolvedAt: Date | null;
+};
+
 export type ChatHold = {
   matchId: string;
   reason: string;
@@ -242,6 +257,12 @@ export interface Tx {
   addChatMessage(message: Omit<ChatRecord, "id">): Promise<ChatRecord>;
   listChatMessages(matchId: string): Promise<ChatRecord[]>;
   addChatHold(hold: ChatHold): Promise<void>;
+
+  // 賞賛・通報（同じ試合で同じ相手へ2回目は StoreConflictError）
+  addPraise(praise: Praise): Promise<void>;
+  addReport(report: Report): Promise<void>;
+  /** そのアカウントが受けた賞賛の数（人生をまたいで数える） */
+  countPraisesTo(accountId: string): Promise<number>;
   /** before より前のチャットを消す。期限内（now より後、または期限なし）の印がある試合の分は残す */
   deleteExpiredChat(before: Date, now: Date): Promise<number>;
 }
