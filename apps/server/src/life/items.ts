@@ -17,14 +17,16 @@ export type ItemDef = {
 };
 
 /**
- * 通販の品ぞろえ【暫定】（2026-12-04）。手帳は安め、ほかは中くらい（人が増えたら高めにしてもよい）。
+ * 通販の品ぞろえ【暫定】（2026-12-04、12-06 値上げ）。手帳は安め、鏡はチュートリアルで買える値段。
+ * 椅子と猫はコレクションとして「頑張って買える」値段。チュートリアル直後（約366万）では届かず、
+ * 何試合か生き延びてから買えるようにする。
  * 鏡はチュートリアルの最後に買う物（新しい人生は何も持っていない）
  */
 export const ITEM_CATALOG: readonly ItemDef[] = [
   { id: "mirror", name: "鏡", price: 30, note: "自分の今の人生を映す（プロフィール）" },
   { id: "ledger", name: "手帳", price: 10, note: "これまでの試合を書き留める（牌譜）" },
-  { id: "chair", name: "椅子", price: 60, note: "座り心地のいい椅子" },
-  { id: "cat", name: "猫", price: 150, note: "部屋にいてくれる" },
+  { id: "chair", name: "椅子", price: 500, note: "座り心地のいい椅子" },
+  { id: "cat", name: "猫", price: 1000, note: "部屋にいてくれる" },
 ];
 
 export const isItemId = (v: unknown): v is ItemId => typeof v === "string" && (ITEM_IDS as readonly string[]).includes(v);
