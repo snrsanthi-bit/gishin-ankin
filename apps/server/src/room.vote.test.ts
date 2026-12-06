@@ -42,7 +42,8 @@ test("提案すると賛成の受付（15秒）が始まる。賛成の数も、
   const room = fullRoom();
   assert.ok(room.proposeVote("a", true, 0).ok);
   const b = view(room, "b");
-  assert.deepEqual(b.vote.proposal, { endsAt: WINDOW, windowMs: WINDOW });
+  assert.deepEqual(b.vote.proposal, { endsAt: WINDOW, windowMs: WINDOW, mine: false });
+  assert.equal(view(room, "a").vote.proposal?.mine, true, "自分の提案かどうかは本人にだけ分かる");
   assert.equal(b.vote.mySupport, false);
   assert.equal(b.vote.open, false);
   assert.equal(view(room, "a").vote.mySupport, true);
@@ -161,7 +162,7 @@ test("受付の残りが1分を切ったら提案できない。賛成の受付�
   assert.equal(room.proposeVote("a", true, late).ok, false);
   const at = CFG.thinkMs - CFG.voteCutoffMs - 10_000; // 残り1分10秒
   assert.ok(room.proposeVote("a", true, at).ok);
-  assert.deepEqual(view(room, "b").vote.proposal, { endsAt: at + 10_000, windowMs: WINDOW }, "受付は10秒だけ（バーは最初から短い）");
+  assert.deepEqual(view(room, "b").vote.proposal, { endsAt: at + 10_000, windowMs: WINDOW, mine: false }, "受付は10秒だけ（バーは最初から短い）");
   room.proposeVote("b", true, at);
   room.tick(at + 10_000);
   assert.equal(view(room, "a").vote.open, true);

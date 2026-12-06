@@ -419,36 +419,29 @@ function VoteBar({ view, send, now }: { view: MatchView; send: Send; now: number
       </div>
     );
   }
-  if (v.proposal) {
-    const left = v.proposal.endsAt - now;
-    const ratio = Math.max(0, Math.min(1, left / v.proposal.windowMs));
-    return (
-      <div className="vote-bar alert proposal">
-        <span className="vote-call">投票の提案</span>
-        {v.right ? (
-          <button
-            className={`small ${v.mySupport ? "on" : ""}`}
-            onClick={() => send({ type: "proposeVote", on: !v.mySupport })}
-            title="時間内に2人以上が賛成すると投票が始まる。賛成した人は投票権を失う（1試合に1回）。もう一度押すと取り消し"
-          >
-            {v.mySupport ? "賛成した" : "賛成"}
-          </button>
-        ) : (
-          <button className="small" disabled title="投票権は1試合に1回。もう使った">
-            賛成
-          </button>
-        )}
-        <span className={`proposal-track ${left <= 3000 ? "ending" : ""}`} aria-hidden="true">
-          <span className="proposal-fill" style={{ width: `${ratio * 100}%` }} />
-        </span>
-      </div>
-    );
-  }
+  // 1行にまとめる：結果・呼びかけ・ボタン。賛成の受付中は、行の下の縁を縮んでいくバーにする（秒数・賛成の数は出さない）
+  const p = v.proposal;
+  const left = p ? p.endsAt - now : 0;
+  const ratio = p ? Math.max(0, Math.min(1, left / p.windowMs)) : 0;
   const tooLate = view.deadline !== null && view.deadline - now < v.cutoffMs;
+  const call = p ? (p.mine ? "投票を提案しました" : "誰かが投票を提案しています") : null;
   return (
-    <div className={`vote-bar ${result ? "alert" : ""}`}>
+    <div className={`vote-bar ${p || result ? "alert" : ""} ${p ? "proposing" : ""}`}>
       {result}
-      {v.right ? (
+      {call && <span className="vote-call">{call}</span>}
+      {!v.right ? (
+        <span className="muted" title="投票権は1試合に1回。もう使った">
+          投票権なし
+        </span>
+      ) : p ? (
+        <button
+          className={`small ${v.mySupport ? "on" : ""}`}
+          onClick={() => send({ type: "proposeVote", on: !v.mySupport })}
+          title="時間内に2人以上が賛成すると投票が始まる。賛成した人は投票権を失う（1試合に1回）。もう一度押すと取り消し"
+        >
+          {v.mySupport ? "賛成した" : "賛成"}
+        </button>
+      ) : (
         <button
           className="small"
           disabled={v.proposed || tooLate}
@@ -463,9 +456,10 @@ function VoteBar({ view, send, now }: { view: MatchView; send: Send; now: number
         >
           投票を提案
         </button>
-      ) : (
-        <span className="muted" title="投票権は1試合に1回。もう使った">
-          投票権なし
+      )}
+      {p && (
+        <span className={`proposal-track ${left <= 3000 ? "ending" : ""}`} aria-hidden="true">
+          <span className="proposal-fill" style={{ width: `${ratio * 100}%` }} />
         </span>
       )}
     </div>

@@ -135,8 +135,8 @@ export type VoteView = {
   proposed: boolean;
   /** 受付の残りがこれを切ったら提案できない（ミリ秒） */
   cutoffMs: number;
-  /** 賛成の受付中なら、その締め切りと受付の長さ（バーの表示用）。誰が提案したか・何人が賛成したかは出さない */
-  proposal: { endsAt: number; windowMs: number } | null;
+  /** 賛成の受付中なら、その締め切りと受付の長さ（バーの表示用）と、自分の提案か。ほかの人の誰が提案したか・何人が賛成したかは出さない */
+  proposal: { endsAt: number; windowMs: number; mine: boolean } | null;
   /** 自分が今の提案に賛成しているか */
   mySupport: boolean;
   /** 投票イベント中か */
@@ -254,7 +254,7 @@ export class Room {
   /** Botに席を引き継いで部屋を出た人（受け付け係が取り出して、部屋とのつながりを外す） */
   private replaced: string[] = [];
   /** 賛成を受け付けている提案。supporters は提案した人を含む賛成した席 */
-  private proposal: { endsAt: number; supporters: Set<number> } | null = null;
+  private proposal: { endsAt: number; proposer: number; supporters: Set<number> } | null = null;
   /** このゲームで提案した席（提案は1人1ゲームに1回） */
   private proposedThisGame = new Set<number>();
   /** 投票イベントの締め切り（チュートリアルでは無限） */
@@ -504,6 +504,7 @@ export class Room {
     this.proposedThisGame.add(player.seat);
     this.proposal = {
       endsAt: Math.min(now + this.config.proposalWindowMs, deadline - this.config.voteCutoffMs),
+      proposer: player.seat,
       supporters: new Set([player.seat]),
     };
     this.botsConsiderSupport();
@@ -879,7 +880,9 @@ export class Room {
         right: player.voteRight,
         proposed: this.proposedThisGame.has(player.seat),
         cutoffMs: this.config.voteCutoffMs,
-        proposal: this.proposal ? { endsAt: this.proposal.endsAt, windowMs: this.config.proposalWindowMs } : null,
+        proposal: this.proposal
+          ? { endsAt: this.proposal.endsAt, windowMs: this.config.proposalWindowMs, mine: this.proposal.proposer === player.seat }
+          : null,
         mySupport: this.proposal?.supporters.has(player.seat) ?? false,
         open: this.stage === "voting",
         endsAt: this.voteEndsAt !== null && Number.isFinite(this.voteEndsAt) ? this.voteEndsAt : null,

@@ -1244,13 +1244,19 @@ input.invalid {
   border-color: var(--accent);
   color: var(--accent);
 }
-/* 投票の提案：賛成の受付を、秒数ではなく縮んでいくバーで見せる（残り時間の輪と形を分ける） */
-.proposal-track {
-  flex: 1 1 100%;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line);
+/* 投票の提案：賛成の受付を、秒数ではなく行の下の縁を縮んでいくバーで見せる（残り時間の輪と形を分ける） */
+.vote-bar.proposing {
+  position: relative;
   overflow: hidden;
+  padding-bottom: 9px;
+}
+.proposal-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--line);
 }
 .proposal-fill {
   display: block;
