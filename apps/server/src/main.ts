@@ -25,6 +25,7 @@ import { Hub, type Conn } from "./hub.ts";
 import { Archive } from "./life/archive.ts";
 import { LifeService } from "./life/service.ts";
 import { ProfileService } from "./life/profile.ts";
+import { BgmLibrary } from "./bgm.ts";
 import { Moderation } from "./life/moderation.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
@@ -59,6 +60,7 @@ const discord = discordConfig ? new DiscordOAuth(discordConfig) : null;
 
 const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
 const profiles = new ProfileService(store);
+const bgm = new BgmLibrary(store);
 const archive = new Archive(store);
 const moderation = new Moderation(store);
 
@@ -92,6 +94,7 @@ const server = createServer(
     secureCookie,
     lives,
     profiles,
+    bgm,
     isPlaying: (accountId) => hub.isPlaying(accountId),
   }),
 );

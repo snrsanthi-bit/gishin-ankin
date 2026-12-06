@@ -9,6 +9,7 @@ import { AuthService } from "./auth/auth.ts";
 import { DiscordOAuth } from "./auth/discord.ts";
 import { DEFAULT_CONFIG } from "@gishin-ankin/rules";
 import { ProfileService } from "./life/profile.ts";
+import { BgmLibrary, xor } from "./bgm.ts";
 import { LifeService } from "./life/service.ts";
 import { createHttpHandler, originAllowed } from "./http.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -221,7 +222,9 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
   const auth = new AuthService(store);
   const lives = new LifeService(store, DEFAULT_CONFIG, { startCash: 300, starterItems: ["mirror"], tutorial: false });
   const profiles = new ProfileService(store);
-  const server = createServer(createHttpHandler({ auth, devLogin: true, secureCookie: false, lives, profiles }));
+  const bgm = new BgmLibrary(store);
+  await bgm.put("lobby", "テスト曲", new Uint8Array([1, 2, 3, 250]), new Date());
+  const server = createServer(createHttpHandler({ auth, devLogin: true, secureCookie: false, lives, profiles, bgm }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
@@ -260,6 +263,15 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
     assert.deepEqual(((await records.json()) as { records: unknown[] }).records, []);
     assert.equal((await fetch(`${base}/api/records/nope`, { headers: { cookie } })).status, 404);
     assert.equal((await fetch(`${base}/api/profile`)).status, 401);
+
+    // BGM：ログインした人にだけ、鍵で XOR した形で渡す。鍵で戻すと元のデータになる
+    assert.equal((await fetch(`${base}/api/bgm/lobby`)).status, 401);
+    const track = await fetch(`${base}/api/bgm/lobby`, { headers: { cookie } });
+    assert.equal(track.status, 200);
+    const key = new Uint8Array(Buffer.from(track.headers.get("x-bgm-key") ?? "", "base64"));
+    const restored = xor(new Uint8Array(await track.arrayBuffer()), key);
+    assert.deepEqual([...restored], [1, 2, 3, 250]);
+    assert.equal((await fetch(`${base}/api/bgm/match`, { headers: { cookie } })).status, 404, "曲が入っていない場面");
   } finally {
     server.close();
   }

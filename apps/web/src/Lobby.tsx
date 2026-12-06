@@ -2,7 +2,7 @@
  * ロビー（試合と試合の間）：プレイヤーの部屋、参加と待機の帯、人生終了。試合結果のお金の欄もここに置く
  */
 import { useEffect, useRef, useState } from "react";
-import { Help } from "./Help.tsx";
+import { Menu } from "./Menu.tsx";
 import type {
   LifeView,
   ProfileView,
@@ -123,7 +123,6 @@ function TutorialBar(props: { stage: "match" | "mirror"; searching: boolean; err
 
 /** 上：何日目・安全／危険・所持金・借金・借入の上限 */
 function TopHud({ me, life, onLogout }: { me: Me; life: LifeView | null; onLogout: () => void }) {
-  const [help, setHelp] = useState(false);
   const debtRatio = life && life.borrowingCap > 0 ? Math.min(1, life.debt / life.borrowingCap) : 0;
   return (
     <header className="room-hud">
@@ -158,17 +157,8 @@ function TopHud({ me, life, onLogout }: { me: Me; life: LifeView | null; onLogou
             )}
           </div>
         )}
-        <div className="hud-pill hud-account">
-          <button className="small" onClick={() => setHelp(true)} title="遊び方・規約・クレジット">
-            遊び方
-          </button>
-          <span>{me.displayName}</span>
-          <button className="small" onClick={onLogout}>
-            ログアウト
-          </button>
-        </div>
+        <Menu name={me.displayName} onLogout={onLogout} />
       </div>
-      {help && <Help onClose={() => setHelp(false)} />}
     </header>
   );
 }

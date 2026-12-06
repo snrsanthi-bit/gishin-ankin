@@ -12,7 +12,8 @@
     "bots": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/dev/bots.ts",
     "test": "node --test \"src/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
-    "db:migrate": "node --disable-warning=ExperimentalWarning src/store/migrate.ts"
+    "db:migrate": "node --disable-warning=ExperimentalWarning src/store/migrate.ts",
+    "bgm:upload": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/scripts/bgm-upload.ts"
   },
   "dependencies": {
     "@gishin-ankin/rules": "workspace:*",

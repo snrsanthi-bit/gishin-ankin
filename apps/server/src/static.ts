@@ -19,6 +19,7 @@ const TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8",
+  ".mp3": "audio/mpeg",
   ".woff2": "font/woff2",
 };
 

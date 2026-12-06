@@ -7,6 +7,8 @@
  * 動き・音・カットインはまだ入れていない（次の作業）
  */
 import { Help, type HelpTab } from "./Help.tsx";
+import { Menu } from "./Menu.tsx";
+import { useBgmScene } from "./useBgm.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
 import { useGame, type Invite, type MoneyCheck, type Status } from "./useGame.ts";
@@ -42,6 +44,11 @@ export function App() {
   useEffect(() => {
     if (settlement) void refresh();
   }, [settlement, refresh]);
+
+  // BGM：試合中は試合の曲、ロビー（待機中を含む）はロビーの曲。ログイン前と人生終了の画面は静かに
+  const inMatch = g.view !== null && g.view.phase !== "waiting";
+  const lifeEnded = auth.state.kind === "in" && auth.state.life?.status === "ended";
+  useBgmScene(auth.state.kind !== "in" || (lifeEnded && !inMatch) ? null : inMatch ? "match" : "lobby");
 
   /** 試合や待機をやめてロビーへ戻る */
   const toLobby = () => {
@@ -273,7 +280,6 @@ function Table(props: {
   const practice = view.kind === "practice";
   const now = useServerNow(props.offset);
   const [, left, top, right] = clockwise(view.seats, view.you.seat);
-  const [help, setHelp] = useState(false);
 
   return (
     <main className="table">
@@ -281,9 +287,6 @@ function Table(props: {
         <span className="logo small">疑心暗金</span>
         <GameMarks outcomes={view.outcomes} total={view.gamesPerMatch} current={view.game} finished={view.phase === "finished"} />
         <span className="bar-right">
-          <button className="small" onClick={() => setHelp(true)} title="遊び方・規約" aria-label="遊び方・規約">
-            ？
-          </button>
           {props.status === "reconnecting" && <span className="badge warn">再接続中…</span>}
           {practice && (
             <>
@@ -304,6 +307,7 @@ function Table(props: {
               </button>
             </>
           )}
+          <Menu />
         </span>
       </header>
 
@@ -338,7 +342,6 @@ function Table(props: {
         <MyArea view={view} send={send} settlement={props.settlement} onLobby={props.onLobby} />
         {props.error && <p className="toast">{props.error}</p>}
       </section>
-      {help && <Help onClose={() => setHelp(false)} />}
     </main>
   );
 }

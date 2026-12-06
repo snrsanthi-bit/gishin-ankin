@@ -14,6 +14,7 @@
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @gishin-ankin/server db:migrate",
+    "bgm:upload": "pnpm --filter @gishin-ankin/server bgm:upload",
     "test:db": "DATABASE_URL=postgres://gishin_ankin:gishin_ankin@localhost:54329/gishin_ankin pnpm test",
     "play": "node --disable-warning=ExperimentalWarning packages/rules/src/cli/play.ts",
     "dev:server": "pnpm --filter @gishin-ankin/server dev",

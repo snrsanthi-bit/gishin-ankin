@@ -242,6 +242,13 @@ function Credits() {
       <section>
         <h3>疑心暗金</h3>
         <ul>
+          <li>
+            BGM：「Velvet Five」「めんどくさいなあ」南雲莉翠（
+            <a href="https://nagumorizu.com/" target="_blank" rel="noreferrer">
+              なぐもりずの音楽室
+            </a>
+            ）。音声データの取り出し・再配布はできません
+          </li>
           <li>ロゴ：Google Stitch で AI 生成</li>
           <li>部屋の絵：Google Stitch で AI 生成</li>
         </ul>
