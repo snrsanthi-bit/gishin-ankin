@@ -1856,7 +1856,13 @@ button.link:hover {
   font-size: 0.9rem;
 }
 .menu-volume input {
+  /* 入力欄の共通の枠・余白を外す（付いたままだと、つまみの線が右へはみ出す） */
+  box-sizing: border-box;
   width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
   accent-color: var(--accent);
 }
 .menu-value {
