@@ -208,7 +208,7 @@ function Login(props: { options: AuthOptions; error: string | null; onDevLogin: 
 function TitleLogo() {
   return (
     <h1 className="title-logo">
-      <img src="/logo.webp" alt="疑心暗金" width={780} height={267} />
+      <img src="/logo.webp" alt="疑心暗金" width={780} height={271} />
     </h1>
   );
 }

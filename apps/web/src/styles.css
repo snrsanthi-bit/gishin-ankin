@@ -113,7 +113,7 @@ input.invalid {
 .logo.small {
   font-size: 1.1rem;
 }
-/* タイトルのロゴ（黒い背景の絵なので、ふちをぼかして画面の色になじませる） */
+/* タイトルのロゴ。絵の背景は画面のまんなかの色（#1b1f24）。外へ向かって暗くなる背景になじむよう、ふちだけ少しぼかす */
 .title-logo {
   margin: 0;
   line-height: 0;
@@ -121,8 +121,8 @@ input.invalid {
 .title-logo img {
   width: min(560px, 86vw);
   height: auto;
-  -webkit-mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%);
-  mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 78%, transparent 100%);
+  mask-image: radial-gradient(ellipse at center, #000 78%, transparent 100%);
 }
 .lead {
   color: var(--muted);
