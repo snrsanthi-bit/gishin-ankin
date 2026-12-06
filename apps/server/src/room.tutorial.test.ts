@@ -61,7 +61,7 @@ test("台本と違う操作は断られ、何をすればよいかが返る", ()
   const first = room.setInput("me", 10);
   assert.deepEqual(first, { ok: false, error: "このゲームは全額を出してください" });
   assert.equal(room.confirm("me").ok, false);
-  assert.equal(room.proposeVote("me", true).ok, false, "投票の提案はBotがする");
+  assert.equal(room.proposeVote("me", true, 0).ok, false, "投票の提案はBotがする");
   play(room);
   play(room);
   play(room);
