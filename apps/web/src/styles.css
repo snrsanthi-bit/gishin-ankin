@@ -1815,3 +1815,14 @@ button.link {
 button.link:hover {
   color: var(--text);
 }
+
+/* BGMのボタン */
+.sound-toggle {
+  min-width: 2.2em;
+}
+.sound-toggle[aria-pressed="false"] {
+  color: var(--muted);
+}
+.sound-toggle[aria-pressed="false"] {
+  text-decoration: line-through;
+}

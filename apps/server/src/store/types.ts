@@ -264,6 +264,10 @@ export interface Tx {
 
   // 賞賛・通報（同じ試合で同じ相手へ2回目は StoreConflictError）
   addPraise(praise: Praise): Promise<void>;
+
+  // BGM（音声データ。公開のリポジトリに置けないのでDBに持つ）
+  getBgm(scene: string): Promise<{ title: string; data: Uint8Array } | null>;
+  putBgm(scene: string, title: string, data: Uint8Array, at: Date): Promise<void>;
   addReport(report: Report): Promise<void>;
   /** そのアカウントが受けた賞賛の数（人生をまたいで数える） */
   countPraisesTo(accountId: string): Promise<number>;

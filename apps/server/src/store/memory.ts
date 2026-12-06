@@ -42,6 +42,7 @@ type State = {
   praises: Praise[];
   reports: Report[];
   priceHistory: { kind: string; price: number; at: Date }[];
+  bgm: Map<string, { title: string; data: Uint8Array }>;
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -64,6 +65,7 @@ function emptyState(): State {
     praises: [],
     reports: [],
     priceHistory: [],
+    bgm: new Map(),
   };
 }
 
@@ -229,6 +231,14 @@ class MemoryTx implements Tx {
       n++;
     }
     return n;
+  }
+
+  async getBgm(scene: string): Promise<{ title: string; data: Uint8Array } | null> {
+    return this.s.bgm.get(scene) ?? null;
+  }
+
+  async putBgm(scene: string, title: string, data: Uint8Array): Promise<void> {
+    this.s.bgm.set(scene, { title, data });
   }
 
   async addPriceHistory(kind: string, price: number, at: Date): Promise<void> {

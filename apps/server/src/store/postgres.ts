@@ -75,7 +75,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE bgm_tracks, ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -423,6 +423,19 @@ class PostgresTx implements Tx {
       [lifeId],
     );
     return r.rowCount ?? 0;
+  }
+
+  async getBgm(scene: string): Promise<{ title: string; data: Uint8Array } | null> {
+    const r = await this.one<{ title: string; data: Buffer }>("SELECT title, data FROM bgm_tracks WHERE scene = $1", [scene]);
+    return r && { title: r.title, data: new Uint8Array(r.data) };
+  }
+
+  async putBgm(scene: string, title: string, data: Uint8Array, at: Date): Promise<void> {
+    await this.query(
+      `INSERT INTO bgm_tracks (scene, title, data, updated_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (scene) DO UPDATE SET title = $2, data = $3, updated_at = $4`,
+      [scene, title, Buffer.from(data), at],
+    );
   }
 
   async addPriceHistory(kind: string, price: number, at: Date): Promise<void> {

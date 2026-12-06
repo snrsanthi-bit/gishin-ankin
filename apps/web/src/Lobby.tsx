@@ -3,6 +3,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Help } from "./Help.tsx";
+import { SoundToggle } from "./SoundToggle.tsx";
 import type {
   LifeView,
   ProfileView,
@@ -159,6 +160,7 @@ function TopHud({ me, life, onLogout }: { me: Me; life: LifeView | null; onLogou
           </div>
         )}
         <div className="hud-pill hud-account">
+          <SoundToggle />
           <button className="small" onClick={() => setHelp(true)} title="遊び方・規約・クレジット">
             遊び方
           </button>

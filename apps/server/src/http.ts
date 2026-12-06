@@ -11,6 +11,7 @@
  *   GET  /api/me             自分のアカウント、試合の途中か、今の人生のお金（初めてなら最初の人生を作る）
  *   POST /api/lives          新しい人生を始める（生存中の人生があれば、それを返す）
  *   POST /api/items          通販で持ち物を買う { item }
+ *   GET  /api/bgm/:scene     BGM（lobby／match。ログインした人だけ。鍵で XOR した形で、鍵は x-bgm-key）
  *   GET  /api/profile        プロフィール（鏡）
  *   GET  /api/trajectory     人生の軌跡（人生が終わったときだけ。新しい人生を始めたら見られない）
  *   GET  /api/records        牌譜の一覧（手帳）。今の人生で終えた試合
@@ -34,6 +35,7 @@ import {
 import type { DiscordOAuth } from "./auth/discord.ts";
 import type { LifeService } from "./life/service.ts";
 import type { ProfileService } from "./life/profile.ts";
+import { isBgmScene, type BgmLibrary } from "./bgm.ts";
 import { serveStatic } from "./static.ts";
 import type { Account } from "./store/types.ts";
 
@@ -55,6 +57,7 @@ export type HttpOptions = {
   /** 人生のお金。なければ /api/me に人生を含めない */
   lives?: LifeService;
   profiles?: ProfileService;
+  bgm?: BgmLibrary;
   now?: () => Date;
 };
 
@@ -112,6 +115,22 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         }
         const record = await p.record(account.id, decodeURIComponent(path.slice("/api/records/".length)));
         return record ? json(res, 200, { record }) : json(res, 404, { error: "見つかりません" });
+      }
+
+      // BGM：ログインした人にだけ、そのままでは再生できない形で渡す（bgm.ts）
+      if (method === "GET" && path.startsWith("/api/bgm/")) {
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        const scene = path.slice("/api/bgm/".length);
+        const track = isBgmScene(scene) && options.bgm ? await options.bgm.scrambled(scene) : null;
+        if (!track) return json(res, 404, { error: "曲がありません" });
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "cache-control": "private, no-store",
+          "x-bgm-key": Buffer.from(track.key).toString("base64"),
+        });
+        res.end(Buffer.from(track.data));
+        return;
       }
 
       if (method === "POST" && path === "/api/lives") {
