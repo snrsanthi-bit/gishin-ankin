@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import {
   DEFAULT_MARKET,
   ORE_KINDS,
+  autoSellOrder,
   buyOre,
   buyPrice,
   enterMatch,
@@ -54,7 +55,10 @@ export type LifeServiceOptions = {
 };
 
 /** 画面に出す鉱石の情報（ロビーの棚） */
-type OreInfo = { ores: Ore[]; quote: Map<string, number>; stock: Map<string, number> };
+type OreInfo = { ores: Ore[]; quote: Map<string, number>; stock: Map<string, number>; history: Map<string, number[]> };
+
+/** 推移の線に出す相場の数 */
+const HISTORY_POINTS = 20;
 
 const isOreKind = (v: unknown): v is OreKind => typeof v === "string" && (ORE_KINDS as readonly string[]).includes(v);
 const collateralSum = (ores: readonly Ore[]) => ores.reduce((sum, o) => sum + (o.collateral ?? 0), 0);
@@ -135,7 +139,10 @@ export class LifeService {
           buy: buyPrice(this.market, kind, quote(kind)),
           sell: sellPrice(this.market, kind, quote(kind)),
           collateralBp: k.collateralBp,
+          buyBp: k.buyBp,
+          sellBp: k.sellBp,
           stock: ore?.stock.get(kind) ?? 0,
+          history: ore?.history.get(kind) ?? [],
         };
       }),
     };
@@ -149,8 +156,12 @@ export class LifeService {
   private async oreInfo(tx: Tx, life: Life, now: Date): Promise<OreInfo> {
     const quote = await this.quoteOf(tx, life.id, now); // 市場がまだなければ、ここで在庫を作る
     const stock = new Map<string, number>();
-    for (const kind of ORE_KINDS) stock.set(kind, await tx.countOres("stock", kind));
-    return { ores: await tx.listOwnedOres(life.id), quote, stock };
+    const history = new Map<string, number[]>();
+    for (const kind of ORE_KINDS) {
+      stock.set(kind, await tx.countOres("stock", kind));
+      history.set(kind, await tx.listPriceHistory(kind, HISTORY_POINTS));
+    }
+    return { ores: await tx.listOwnedOres(life.id), quote, stock, history };
   }
 
   /** 市場がまだなければ、目標在庫の数だけ在庫を作って相場を決める（最初の1回だけ） */
@@ -165,6 +176,7 @@ export class LifeService {
       }
       const price = marketPrice(this.market, kind, k.targetStock);
       await tx.saveMarket({ kind, price, seizedCreditMilli: 0, updatedAt: now });
+      await tx.addPriceHistory(kind, price, now);
       prices.set(kind, price);
     }
     return prices;
@@ -204,6 +216,7 @@ export class LifeService {
     for (const kind of ORE_KINDS) {
       const price = marketPrice(this.market, kind, await tx.countOres("stock", kind));
       await tx.saveMarket({ kind, price, seizedCreditMilli: kind === ORE_KINDS[0] ? credit : 0, updatedAt: now });
+      await tx.addPriceHistory(kind, price, now);
       prices.set(kind, price);
     }
     return prices;
@@ -228,15 +241,20 @@ export class LifeService {
   }
 
   /** ロビーで鉱石を売る。代金は借金があれば先に返済に充てる。次の参加費を払えなくなる売却はできない */
-  async sellOre(accountId: string, oreId: unknown, now: Date): Promise<{ ok: true; life: LifeView } | { ok: false; error: string }> {
-    if (typeof oreId !== "string") return { ok: false, error: "その鉱石は持っていません" };
+  async sellOre(accountId: string, oreId: unknown, now: Date, kind?: unknown): Promise<{ ok: true; life: LifeView } | { ok: false; error: string }> {
+    if (typeof oreId !== "string" && !isOreKind(kind)) return { ok: false, error: "その鉱石は持っていません" };
     return this.store.tx(async (tx) => {
       const life = await this.lockAlive(tx, accountId);
       if (typeof life === "string") return { ok: false as const, error: life };
       const ores = await tx.listOwnedOres(life.id);
-      const ore = ores.find((o) => o.id === oreId);
-      if (!ore) return { ok: false as const, error: "その鉱石は持っていません" };
       const quote = await this.quoteOf(tx, life.id, now);
+      // 種類だけ指定されたら、その種類のうち「失う担保 ÷ 得る現金」が最も小さいものを売る（決定事項6章）
+      const prices = { copper: 0, silver: 0, gold: 0, ...Object.fromEntries(quote) } as Record<OreKind, number>;
+      const ore =
+        typeof oreId === "string"
+          ? ores.find((o) => o.id === oreId)
+          : ores.find((o) => o.id === autoSellOrder(this.market, ores.filter((x) => x.kind === kind).map(held), prices)[0]?.id);
+      if (!ore) return { ok: false as const, error: "その鉱石は持っていません" };
       const r = sellOre(this.rules, this.market, life, held(ore), quote.get(ore.kind) ?? 0, collateralSum(ores));
       if (!r.ok) return r;
       await tx.updateOre({ ...ore, state: "stock", lifeId: null, paid: null, collateral: null, boughtAt: null, minedAt: now });

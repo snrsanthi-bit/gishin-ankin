@@ -41,6 +41,7 @@ type State = {
   quotes: Map<string, Map<string, number>>;
   praises: Praise[];
   reports: Report[];
+  priceHistory: { kind: string; price: number; at: Date }[];
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -62,6 +63,7 @@ function emptyState(): State {
     quotes: new Map(),
     praises: [],
     reports: [],
+    priceHistory: [],
   };
 }
 
@@ -227,6 +229,17 @@ class MemoryTx implements Tx {
       n++;
     }
     return n;
+  }
+
+  async addPriceHistory(kind: string, price: number, at: Date): Promise<void> {
+    this.s.priceHistory.push({ kind, price, at: new Date(at) });
+  }
+
+  async listPriceHistory(kind: string, limit: number): Promise<number[]> {
+    return this.s.priceHistory
+      .filter((h) => h.kind === kind)
+      .slice(-limit)
+      .map((h) => h.price);
   }
 
   async listMarket(): Promise<OreMarketRow[]> {
