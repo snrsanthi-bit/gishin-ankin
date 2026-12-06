@@ -194,12 +194,12 @@ describe("LifeService", () => {
 
   describe("持ち物（通販）", () => {
     test("現金で買うと、所持金が減って部屋に置かれる。同じ物は2つ買えない", async () => {
-      await setMoney("a", { cash: 1000 });
+      await setMoney("a", { cash: 1200 });
       const r = await lives.buyItem("a", "cat", T0);
       assert.ok(r.ok);
-      assert.equal(r.life.cash, 600);
+      assert.equal(r.life.cash, 200);
       assert.deepEqual(r.life.items, ["mirror", "cat"]);
-      assert.equal((await lifeOf("a")).cash, 600);
+      assert.equal((await lifeOf("a")).cash, 200);
       const again = await lives.buyItem("a", "cat", T0);
       assert.deepEqual(again, { ok: false, error: "猫はもう持っています" });
     });
@@ -214,10 +214,10 @@ describe("LifeService", () => {
     });
 
     test("買うと次の参加費を払えなくなる買い物はできない", async () => {
-      // 借金280、次の参加費100、現金150：椅子（150万）を買うと現金0で、参加費をまるごと借りることになり 280+100 > 300
-      await setMoney("a", { cash: 150, debt: 280 });
+      // 借金280、次の参加費100、現金500：椅子（500万）を買うと現金0で、参加費をまるごと借りることになり 280+100 > 300
+      await setMoney("a", { cash: 500, debt: 280 });
       assert.deepEqual(await lives.buyItem("a", "chair", T0), { ok: false, error: "買うと次の参加費を払えなくなります" });
-      // 手帳（10万）なら、現金140で 280+0 ≦ 300
+      // 手帳（10万）なら、現金490で 280+0 ≦ 300
       assert.ok((await lives.buyItem("a", "ledger", T0)).ok);
     });
 
@@ -227,7 +227,7 @@ describe("LifeService", () => {
     });
 
     test("新しい人生は、前の人生の持ち物を持っていない（鏡だけ）", async () => {
-      await lives.buyItem("a", "chair", T0);
+      await lives.buyItem("a", "ledger", T0);
       const life = await lifeOf("a");
       await store.tx((tx) => tx.updateLife({ ...life, status: "ended", endedAt: T0 }));
       const next = await lives.startNewLifeView("a", T0);
