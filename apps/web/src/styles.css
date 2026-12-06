@@ -1331,27 +1331,150 @@ input.invalid {
   font-size: 0.8rem;
 }
 
-/* 鉱石市場（棚） */
+/* 鉱石市場（棚）：種類ごとのカード */
 .ore-market {
-  width: min(640px, 94vw);
+  width: min(980px, 96vw);
+  max-height: 92vh;
+  overflow-y: auto;
 }
-.ore-table {
-  border-collapse: collapse;
+.ore-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   font-variant-numeric: tabular-nums;
 }
-.ore-table th,
-.ore-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--line);
-  text-align: right;
-  white-space: nowrap;
+.ore-summary dt {
+  color: var(--muted);
+  font-size: 0.8rem;
 }
-.ore-table tbody th {
-  text-align: left;
+.ore-summary dd {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
 }
-.shop-sub {
-  margin: 4px 0 0;
-  font-weight: bold;
+.ore-summary .gold {
+  color: var(--accent);
+}
+.ore-market .muted {
+  color: var(--muted);
+  font-size: 0.85em;
+  font-weight: 400;
+}
+.ore-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+.ore-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.ore-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ore-card-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.ore-icon {
+  width: 40px;
+  height: 26px;
+  flex: none;
+}
+.ore-change {
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.8rem;
+}
+.ore-change.up {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.ore-change.down {
+  color: var(--muted);
+}
+.ore-price {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.ore-price-big {
+  font-size: 2rem;
+  font-weight: 700;
+}
+.ore-spark {
+  margin: 0;
+  padding: 6px 8px 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--line) 35%, transparent);
+}
+.ore-spark svg {
+  display: block;
+  width: 100%;
+  height: 48px;
+}
+.ore-spark polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.ore-spark circle {
+  fill: var(--accent);
+}
+.ore-spark .spark-hit {
+  fill: transparent;
+}
+.ore-spark figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-size: 0.75rem;
+}
+.ore-spark-empty {
+  margin: 0;
+  padding: 14px 0;
+  text-align: center;
+}
+.ore-traits {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.ore-own {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ore-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.ore-list summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.ore-list .shop-list {
+  margin-top: 8px;
 }
 
 /* 鏡（プロフィール）と手帳（牌譜） */

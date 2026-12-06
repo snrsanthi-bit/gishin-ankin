@@ -44,6 +44,7 @@ export function Lobby(props: {
   /** 鉱石を買う・売る。できなければ理由を返す */
   onBuyOre: (kind: string) => Promise<string | null>;
   onSellOre: (oreId: string) => Promise<string | null>;
+  onSellOreKind: (kind: string) => Promise<string | null>;
 }) {
   const { life } = props;
   const searching = props.status !== "idle";
@@ -67,7 +68,13 @@ export function Lobby(props: {
       {open === "mirror" && <Profile onClose={() => setOpen(null)} />}
       {open === "ledger" && <Ledger onClose={() => setOpen(null)} />}
       {open === "shelf" && life && (
-        <OreMarket life={life} onBuy={props.onBuyOre} onSell={props.onSellOre} onClose={() => setOpen(null)} />
+        <OreMarket
+          life={life}
+          onBuy={props.onBuyOre}
+          onSell={props.onSellOre}
+          onSellKind={props.onSellOreKind}
+          onClose={() => setOpen(null)}
+        />
       )}
       <TopHud me={props.me} life={life} onLogout={props.onLogout} />
       {life?.tutorial ? (
@@ -700,11 +707,13 @@ function OreMarket({
   life,
   onBuy,
   onSell,
+  onSellKind,
   onClose,
 }: {
   life: LifeView;
   onBuy: (kind: string) => Promise<string | null>;
   onSell: (oreId: string) => Promise<string | null>;
+  onSellKind: (kind: string) => Promise<string | null>;
   onClose: () => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -716,78 +725,129 @@ function OreMarket({
     setBusy(false);
     setConfirming(null);
   };
+  const ask = (key: string) => {
+    setError(null);
+    setConfirming(key);
+  };
   const nameOf = (kind: string) => life.market.find((m) => m.kind === kind)?.name ?? kind;
+  const worth = life.ores.reduce((sum, o) => sum + o.sell, 0);
+  const gain = life.ores.reduce((sum, o) => sum + o.sell - o.paid, 0);
   return (
     <div className="overlay" onClick={onClose}>
       <div className="shop ore-market" role="dialog" aria-label="鉱石市場" onClick={(e) => e.stopPropagation()}>
         <header className="shop-head">
-          <span className="shop-title">鉱石市場</span>
-          <span className="shop-cash" title="借入の上限 ＝ 基本の限度額 ＋ 担保（持っている鉱石の担保評価額）">
-            現金 {life.cash}万・担保 {life.collateral}万
-          </span>
+          <span className="shop-title">棚：鉱石市場</span>
           <button className="small" onClick={onClose} aria-label="閉じる">
             ✕
           </button>
         </header>
-        <table className="ore-table">
-          <thead>
-            <tr>
-              <th />
-              <th title="自分の試合が終わった時点の相場。次の試合に入るまで、この値段で取引できる">相場</th>
-              <th>買値</th>
-              <th>売値</th>
-              <th title="買値 × 担保率。買ったときに固定し、相場が動いても変わらない">担保率</th>
-              <th title="運営の在庫">在庫</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {life.market.map((m) => {
-              const key = `buy:${m.kind}`;
-              const short = life.cash < m.buy;
-              return (
-                <tr key={m.kind}>
-                  <th>{m.name}</th>
-                  <td>{m.price}万</td>
-                  <td>{m.buy}万</td>
-                  <td>{m.sell}万</td>
-                  <td>{m.collateralBp / 100}%</td>
-                  <td>{m.stock}</td>
-                  <td>
-                    {confirming === key ? (
-                      <span className="shop-confirm">
-                        <button className="primary small" disabled={busy} onClick={() => void run(() => onBuy(m.kind))}>
-                          {m.buy}万で買う
-                        </button>
-                        <button className="small" disabled={busy} onClick={() => setConfirming(null)}>
-                          やめる
-                        </button>
+        <dl className="ore-summary">
+          <div>
+            <dt>手元の現金</dt>
+            <dd>{life.cash}万</dd>
+          </div>
+          <div>
+            <dt title="持っている鉱石の担保評価額の合計（買ったときに決まり、相場が動いても変わらない）">担保</dt>
+            <dd className="gold">{life.collateral}万</dd>
+          </div>
+          <div>
+            <dt title="基本の限度額 ＋ 担保">借入の上限</dt>
+            <dd>{life.borrowingCap}万</dd>
+          </div>
+          <div>
+            <dt title="持っている鉱石を今売ったときの合計と、買った値段からの損益">今売ると</dt>
+            <dd>
+              {worth}万 <span className="muted">（{signedMan(gain)}）</span>
+            </dd>
+          </div>
+        </dl>
+        <section className="ore-cards" aria-label="鉱石">
+          {life.market.map((m) => {
+            const mine = life.ores.filter((o) => o.kind === m.kind);
+            const prev = m.history.length >= 2 ? m.history[m.history.length - 2] : undefined;
+            const latest = m.history.at(-1);
+            const change = prev !== undefined && latest !== undefined ? latest - prev : 0;
+            const buyKey = `buy:${m.kind}`;
+            const sellKey = `sell:${m.kind}`;
+            const short = life.cash < m.buy;
+            return (
+              <article key={m.kind} className={`ore-card ${m.kind}`}>
+                <header className="ore-card-head">
+                  <OreIcon kind={m.kind} />
+                  <h3>{m.name}</h3>
+                  {change !== 0 && (
+                    <span className={change > 0 ? "ore-change up" : "ore-change down"} title="前回の相場からの変化">
+                      {change > 0 ? "▲" : "▼"}
+                      {Math.abs(change)}万
+                    </span>
+                  )}
+                </header>
+                <div className="ore-price" title="あなたが取引できる相場（あなたの試合が終わった時点）">
+                  <span className="ore-price-big">{m.price}万</span>
+                  {prev !== undefined && <span className="muted">前回 {prev}万</span>}
+                </div>
+                <Sparkline values={m.history} label={`${m.name}の相場の推移`} />
+                <p className="ore-traits">
+                  担保率 {m.collateralBp / 100}%・買値は相場の{m.buyBp / 100}%・売値は{m.sellBp / 100}%・在庫 {m.stock}
+                </p>
+                <div className="ore-own">
+                  <span className="muted">持っている数</span>
+                  <span>
+                    <strong>{mine.length}個</strong>
+                    {mine.length > 0 && (
+                      <span className="muted">
+                        （担保 {mine.reduce((s, o) => s + o.collateral, 0)}万・損益{" "}
+                        {signedMan(mine.reduce((s, o) => s + o.sell - o.paid, 0))}）
                       </span>
-                    ) : (
-                      <button
-                        className="small"
-                        disabled={busy || short || m.stock === 0}
-                        title={m.stock === 0 ? "在庫がありません" : short ? "現金が足りません（借りて買うことはできません）" : undefined}
-                        onClick={() => {
-                          setError(null);
-                          setConfirming(key);
-                        }}
-                      >
-                        買う
-                      </button>
                     )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                  </span>
+                </div>
+                {confirming === buyKey || confirming === sellKey ? (
+                  <div className="ore-actions">
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() => void run(() => (confirming === buyKey ? onBuy(m.kind) : onSellKind(m.kind)))}
+                    >
+                      {confirming === buyKey ? `${m.buy}万で買う` : `${m.sell}万で売る`}
+                    </button>
+                    <button disabled={busy} onClick={() => setConfirming(null)}>
+                      やめる
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ore-actions">
+                    <button
+                      disabled={busy || mine.length === 0}
+                      title={
+                        mine.length === 0
+                          ? "持っていません"
+                          : `損の少ないものから1個売ります${life.debt > 0 ? "（代金は先に借金の返済に充てます）" : ""}`
+                      }
+                      onClick={() => ask(sellKey)}
+                    >
+                      売る {m.sell}万
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={busy || short || m.stock === 0}
+                      title={m.stock === 0 ? "在庫がありません" : short ? "現金が足りません（借りて買うことはできません）" : undefined}
+                      onClick={() => ask(buyKey)}
+                    >
+                      買う {m.buy}万
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </section>
         {life.ores.length > 0 && (
-          <>
-            <p className="shop-sub">持っている鉱石</p>
+          <details className="ore-list">
+            <summary>持っている鉱石を1個ずつ見る</summary>
             <ul className="shop-list">
               {life.ores.map((o) => {
-                const key = `sell:${o.id}`;
+                const key = `one:${o.id}`;
                 return (
                   <li key={o.id}>
                     <span className="shop-name">{nameOf(o.kind)}</span>
@@ -805,30 +865,74 @@ function OreMarket({
                         </button>
                       </span>
                     ) : (
-                      <button
-                        className="small"
-                        disabled={busy}
-                        title={life.debt > 0 ? "代金は先に借金の返済に充てます" : undefined}
-                        onClick={() => {
-                          setError(null);
-                          setConfirming(key);
-                        }}
-                      >
-                        売る
+                      <button className="small" disabled={busy} onClick={() => ask(key)}>
+                        これを売る
                       </button>
                     )}
                   </li>
                 );
               })}
             </ul>
-          </>
+          </details>
         )}
         {error && <p className="shop-error">{error}</p>}
         <p className="shop-foot">
-          鉱石を持つと、担保のぶん借りられる額が増えます（借りた分は返す必要があります）。人生が終わると差し押さえられます。
+          鉱石を持つと、担保のぶん借りられる額が増えます（借りた分は返す必要があります）。相場は本番の試合が終わるたびに動き、あなたが取引できるのは、あなたの試合が終わった時点の相場です。人生が終わると差し押さえられます。
         </p>
       </div>
     </div>
+  );
+}
+
+/** 鉱石の絵（延べ棒）。色だけ種類ごとに変える */
+function OreIcon({ kind }: { kind: string }) {
+  const color: Record<string, [string, string, string]> = {
+    copper: ["#B87352", "#4A2B1D", "#D99B78"],
+    silver: ["#9CA3AF", "#374151", "#D1D5DB"],
+    gold: ["#C9A45C", "#523E19", "#E6C98B"],
+  };
+  const [front, side, top] = color[kind] ?? color.gold ?? ["#888", "#444", "#aaa"];
+  return (
+    <svg className="ore-icon" viewBox="0 0 80 52" aria-hidden="true">
+      <polygon points="10,16 52,16 62,40 4,40" fill={front} />
+      <polygon points="52,16 68,12 76,34 62,40" fill={side} />
+      <polygon points="10,16 28,12 68,12 52,16" fill={top} />
+    </svg>
+  );
+}
+
+/**
+ * 相場の推移（1系列なので凡例なし。名前はカードの見出し）。点に触れると、その時の相場を出す。
+ * 縦軸は最安〜最高に合わせる（変化を見やすくするため）。最安・最高は下に文字で出す
+ */
+function Sparkline({ values, label }: { values: number[]; label: string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (values.length < 2) return <p className="ore-spark-empty muted">推移は、試合が終わるたびに増えていきます</p>;
+  const W = 240;
+  const H = 48;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const x = (i: number) => 4 + (i * (W - 8)) / (values.length - 1);
+  const y = (v: number) => (hi === lo ? H / 2 : 6 + ((hi - v) * (H - 12)) / (hi - lo));
+  const shown = hover === null ? values.at(-1) : values[hover];
+  return (
+    <figure className="ore-spark">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${label}：${values.join("、")}万`} onMouseLeave={() => setHover(null)}>
+        <polyline points={values.map((v, i) => `${x(i)},${y(v)}`).join(" ")} />
+        {values.map((v, i) => (
+          <rect key={i} x={x(i) - W / values.length / 2} y={0} width={W / values.length} height={H} className="spark-hit" onMouseEnter={() => setHover(i)}>
+            <title>{v}万</title>
+          </rect>
+        ))}
+        <circle cx={x(hover ?? values.length - 1)} cy={y(values[hover ?? values.length - 1] ?? 0)} r={3} />
+      </svg>
+      <figcaption className="muted">
+        <span>
+          最安 {lo}万・最高 {hi}万
+        </span>
+        <span>{hover === null ? "今" : `${values.length - 1 - hover}回前`}：{shown}万</span>
+      </figcaption>
+    </figure>
   );
 }
 

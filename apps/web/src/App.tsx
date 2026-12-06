@@ -108,6 +108,7 @@ export function App() {
           onBuy={auth.buyItem}
           onBuyOre={auth.buyOre}
           onSellOre={auth.sellOre}
+          onSellOreKind={auth.sellOreKind}
         />
         {inviteDialog}
       </>
