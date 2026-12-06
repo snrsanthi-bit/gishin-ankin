@@ -1816,13 +1816,50 @@ button.link:hover {
   color: var(--text);
 }
 
-/* BGMのボタン */
-.sound-toggle {
-  min-width: 2.2em;
+/* 右上のメニュー（☰） */
+.menu {
+  position: relative;
 }
-.sound-toggle[aria-pressed="false"] {
+.menu-button {
+  min-width: 2.4em;
+  font-size: 1rem;
+}
+.menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  text-align: left;
+}
+.menu-panel > button {
+  width: 100%;
+  text-align: left;
+}
+.menu-name {
+  margin: 0 0 2px;
   color: var(--muted);
+  font-size: 0.85rem;
 }
-.sound-toggle[aria-pressed="false"] {
-  text-decoration: line-through;
+.menu-volume {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.menu-volume input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.menu-value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }

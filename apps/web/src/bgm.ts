@@ -5,7 +5,7 @@
  * - ループ用に作られた曲なので、Web Audio で継ぎ目なくくり返す（audio 要素の loop だと、mp3 の頭と終わりに小さな無音が入る）
  * - ブラウザは、ページを触るまで音を出させてくれない。最初にどこかを押したときに鳴り始める
  * - 場面が変わったら、ゆっくり入れ替える。曲がない場面では、静かにする
- * - 音を出すか・音量は、このブラウザに覚えておく（最初は音を出す）
+ * - 音量（0〜1。0 なら鳴らさない）は、このブラウザに覚えておく（最初は 0.4）
  */
 
 export type BgmScene = "lobby" | "match" | null;
@@ -19,19 +19,22 @@ const TRACKS: Record<Exclude<BgmScene, null>, string | null> = {
 const FADE_SEC = 1.2;
 const STORAGE_KEY = "gishin-ankin:bgm";
 
-type Settings = { on: boolean; volume: number };
+const DEFAULT_VOLUME = 0.4;
+
+type Settings = { volume: number };
 
 function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const v = JSON.parse(raw) as Partial<Settings>;
-      return { on: v.on !== false, volume: typeof v.volume === "number" ? Math.min(1, Math.max(0, v.volume)) : 0.4 };
+      const v = JSON.parse(raw) as { volume?: unknown; on?: unknown };
+      if (v.on === false) return { volume: 0 }; // 前の形（出す・止める）で止めていた人
+      return { volume: typeof v.volume === "number" ? Math.min(1, Math.max(0, v.volume)) : DEFAULT_VOLUME };
     }
   } catch {
     // 読めなければ最初の設定で
   }
-  return { on: true, volume: 0.4 };
+  return { volume: DEFAULT_VOLUME };
 }
 
 class Bgm {
@@ -68,15 +71,12 @@ class Bgm {
     void this.apply();
   }
 
-  toggle(): void {
-    this.update({ on: !this.settings.on });
-  }
-
   setVolume(volume: number): void {
     this.update({ volume: Math.min(1, Math.max(0, volume)) });
   }
 
   private update(patch: Partial<Settings>): void {
+    const before = this.settings.volume;
     this.settings = { ...this.settings, ...patch };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
@@ -85,7 +85,8 @@ class Bgm {
     }
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.settings.volume, this.ctx.currentTime, 0.05);
     for (const fn of this.listeners) fn();
-    void this.apply();
+    // 0 になったとき・0 から上げたときだけ、曲を止めたり鳴らしたりする（つまみを動かしている間は音量だけ変える）
+    if ((before === 0) !== (this.settings.volume === 0)) void this.apply();
   }
 
   private context(): AudioContext | null {
@@ -120,7 +121,7 @@ class Bgm {
 
   /** 今の場面と設定に合わせて、曲を入れ替える */
   private async apply(): Promise<void> {
-    const want = this.settings.on && this.unlocked && this.scene ? TRACKS[this.scene] : null;
+    const want = this.settings.volume > 0 && this.unlocked && this.scene ? TRACKS[this.scene] : null;
     if (this.current?.url === want) return;
     const ctx = want ? this.context() : this.ctx;
     if (!ctx) return;
@@ -142,7 +143,7 @@ class Bgm {
       return; // 読めなければ静かなまま
     }
     // 読んでいる間に場面や設定が変わっていたら、やめる
-    const still = this.settings.on && this.scene ? TRACKS[this.scene] : null;
+    const still = this.settings.volume > 0 && this.scene ? TRACKS[this.scene] : null;
     if (still !== want || this.current) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;

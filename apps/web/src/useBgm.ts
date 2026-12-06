@@ -8,11 +8,11 @@ export function useBgmScene(scene: BgmScene): void {
   }, [scene]);
 }
 
-/** 音を出すか（ボタン用） */
-export function useBgmOn(): boolean {
+/** 音量（0〜1。0 なら鳴らさない） */
+export function useBgmVolume(): number {
   return useSyncExternalStore(
     (fn) => bgm.subscribe(fn),
-    () => bgm.settings.on,
-    () => true,
+    () => bgm.settings.volume,
+    () => 0,
   );
 }

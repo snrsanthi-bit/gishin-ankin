@@ -7,7 +7,7 @@
  * 動き・音・カットインはまだ入れていない（次の作業）
  */
 import { Help, type HelpTab } from "./Help.tsx";
-import { SoundToggle } from "./SoundToggle.tsx";
+import { Menu } from "./Menu.tsx";
 import { useBgmScene } from "./useBgm.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
@@ -280,7 +280,6 @@ function Table(props: {
   const practice = view.kind === "practice";
   const now = useServerNow(props.offset);
   const [, left, top, right] = clockwise(view.seats, view.you.seat);
-  const [help, setHelp] = useState(false);
 
   return (
     <main className="table">
@@ -288,10 +287,6 @@ function Table(props: {
         <span className="logo small">疑心暗金</span>
         <GameMarks outcomes={view.outcomes} total={view.gamesPerMatch} current={view.game} finished={view.phase === "finished"} />
         <span className="bar-right">
-          <SoundToggle />
-          <button className="small" onClick={() => setHelp(true)} title="遊び方・規約" aria-label="遊び方・規約">
-            ？
-          </button>
           {props.status === "reconnecting" && <span className="badge warn">再接続中…</span>}
           {practice && (
             <>
@@ -312,6 +307,7 @@ function Table(props: {
               </button>
             </>
           )}
+          <Menu />
         </span>
       </header>
 
@@ -346,7 +342,6 @@ function Table(props: {
         <MyArea view={view} send={send} settlement={props.settlement} onLobby={props.onLobby} />
         {props.error && <p className="toast">{props.error}</p>}
       </section>
-      {help && <Help onClose={() => setHelp(false)} />}
     </main>
   );
 }
