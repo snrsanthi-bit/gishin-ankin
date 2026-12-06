@@ -37,9 +37,9 @@ export type ClientMessage =
   | { type: "forfeit" }
   /** 本番の誘いへの返事 */
   | { type: "invite"; accept: boolean }
-  /** 「投票を開く」に賛成する（on=false で取り消し） */
+  /** 投票の提案。賛成の受付中なら、その提案への賛成になる（on=false で賛成を取り消し） */
   | { type: "proposeVote"; on: boolean }
-  /** 投票：吊る席を選ぶ */
+  /** 投票：吊る席を選ぶ（投票イベントの間だけ） */
   | { type: "vote"; seat: number };
 
 /** 本番の待ち行列での状態（本人にだけ送る） */

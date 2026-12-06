@@ -35,7 +35,7 @@ function play(room: Room, now = 0): void {
   if (step.check) {
     const target = Number(v.tutorial?.text.match(/P(\d)/)?.[1]) - 1;
     assert.ok(room.checkMoney("me", target).ok);
-    assert.ok(room.castVote("me", target).ok);
+    assert.ok(room.castVote("me", target, now).ok);
   }
   assert.ok(room.setInput("me", step.you === "all" ? v.you.money : 0).ok);
   assert.ok(room.confirm("me").ok);
@@ -65,17 +65,21 @@ test("台本と違う操作は断られ、何をすればよいかが返る", ()
   play(room);
   play(room);
   play(room);
-  // 4ゲーム目：受付が始まった時点で、Botが投票を開いている
+  // 4ゲーム目：受付が始まった時点で、Botが提案・賛成して投票イベントになっている
   assert.equal(view(room).vote.open, true);
+  assert.equal(view(room).vote.endsAt, null, "チュートリアルの投票には時間の制限がない");
   const target = Number(view(room).tutorial?.text.match(/P(\d)/)?.[1]) - 1;
-  assert.ok(room.setInput("me", view(room).you.money).ok);
-  assert.match((room.confirm("me") as { error: string }).error, /所持金を確認/);
+  assert.match((room.setInput("me", view(room).you.money) as { error: string }).error, /投票中/);
+  assert.match((room.castVote("me", target, 0) as { error: string }).error, /所持金を確認/);
   const other = [0, 1, 2, 3].find((s) => s !== target && s !== view(room).you.seat) ?? 0;
   assert.equal(room.checkMoney("me", other).ok, false);
   assert.ok(room.checkMoney("me", target).ok);
-  assert.match((room.confirm("me") as { error: string }).error, /票を入れて/);
-  assert.equal(room.castVote("me", other).ok, false);
-  assert.ok(room.castVote("me", target).ok);
+  assert.equal(room.castVote("me", other, 0).ok, false);
+  assert.ok(room.castVote("me", target, 0).ok);
+  assert.equal(view(room).vote.open, false, "全員が投票したので、出資に戻る");
+  const me0 = view(room).you.seat;
+  assert.equal(view(room).seats.find((s) => s.seat === me0)?.hanged, true, "出資の前に、自分が吊られたと分かる");
+  assert.ok(room.setInput("me", view(room).you.money).ok);
   assert.ok(room.confirm("me").ok);
   room.tick(0);
   const me = view(room).you.seat;

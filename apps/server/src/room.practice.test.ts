@@ -89,9 +89,15 @@ test("練習試合の棄権：席はBotが所持金ごと引き継ぎ、試合�
   assert.equal(s?.bot, true);
   assert.equal(s?.forfeited, false);
   assert.equal(room.summary()?.seats.find((x) => x.seat === seat)?.money, money);
-  // 引き継いだBotもそのゲームの出資を決めて確定する
-  room.confirm("b");
-  run(room, 600, 1100);
+  // 引き継いだBotもそのゲームの出資を決めて確定する（Botが投票を提案していれば、賛成の受付と投票を待つ）
+  let t = 600;
+  while (view(room, "b").game === 1 && t < THINK) {
+    const v = view(room, "b");
+    const target = v.seats.find((x) => x.seat !== v.you.seat && !x.hanged)?.seat ?? 0;
+    if (v.vote.open && v.vote.myBallot === null) room.castVote("b", target, t);
+    if (v.stage === "accepting" && !v.you.confirmed) room.confirm("b");
+    t = run(room, t, t + 500) + 100;
+  }
   assert.equal(view(room, "b").game, 2);
 });
 

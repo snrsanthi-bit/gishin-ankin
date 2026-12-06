@@ -288,6 +288,10 @@ input.invalid {
 .ring.urgent .ring-fg {
   stroke: var(--bad);
 }
+/* 投票イベントの間：時計は止まらないので、輪は1本のまま色だけ変える */
+.ring.voting .ring-fg {
+  stroke: var(--text);
+}
 
 /* 集計の間：封筒と、順に点滅する3つの点。結果に関係なく毎回同じ */
 .tallying {
@@ -1240,7 +1244,24 @@ input.invalid {
   border-color: var(--accent);
   color: var(--accent);
 }
-.vote-count,
+/* 投票の提案：賛成の受付を、秒数ではなく縮んでいくバーで見せる（残り時間の輪と形を分ける） */
+.proposal-track {
+  flex: 1 1 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.proposal-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+/* 消える直前（残り3秒ほど）は色を変える */
+.proposal-track.ending .proposal-fill {
+  background: var(--bad);
+}
 .vote-result {
   font-variant-numeric: tabular-nums;
 }

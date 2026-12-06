@@ -319,13 +319,13 @@ function Table(props: {
               プール {man(view.poolYen)}
             </span>
           )}
-          {view.phase === "playing" && view.stage === "accepting" && view.kind !== "tutorial" && (
-            <TimerRing deadline={view.deadline} thinkMs={view.thinkMs} now={now} />
+          {view.phase === "playing" && view.stage !== "revealing" && view.kind !== "tutorial" && (
+            <TimerRing deadline={view.deadline} thinkMs={view.thinkMs} now={now} voting={view.stage === "voting"} />
           )}
           {view.phase === "playing" && view.stage === "revealing" && <Tallying />}
         </div>
         <Chat messages={props.chat} mySeat={view.you.seat} onSend={props.sendChat} />
-        <VoteBar view={view} send={send} />
+        <VoteBar view={view} send={send} now={now} />
         {view.tutorial && (
           <p className="tutorial-guide" role="status">
             <span className="tutorial-tag">チュートリアル</span>
@@ -394,50 +394,78 @@ function HangedTag() {
 }
 
 /**
- * 投票（決定事項3-3）：投票権が残っていれば「投票を提案」。2人が賛成したら投票が始まり、席の「吊る」で票を入れる。
- * 誰が賛成したか・誰が誰に入れたかは出さない。
+ * 投票（決定事項3-3）。出資と投票は操作を分ける：
+ * - 投票権が残っていれば「投票を提案」。提案が出ると、全員に15秒の賛成の受付がバーで出る（秒数は出さない）。
+ *   2人目で打ち切らず最後まで待ち、賛成が2人以上なら投票イベントになる。賛成した人は投票権を失う
+ * - 賛成の数・誰が提案したかは出さない（サーバーも送ってこない）。自分が賛成したかと、投票権が残っているかは本人にだけ見える
+ * - 投票イベントの間は出資の操作が止まる（時計は止まらない）。席の「吊る」で票を入れ、吊られた席はそのゲームから罰が効く
  * チャットを読んでいる目線で気づけるよう、チャット欄のすぐ下（入力の上）に置く。
- * 自分の判断が要るとき（誰かが提案した・投票が始まってまだ入れていない・結果が出た）は光らせる。
  * チャット欄には人間の言葉だけを流す（UI規則）ので、お知らせをチャットには混ぜない
  */
-function VoteBar({ view, send }: { view: MatchView; send: Send }) {
+function VoteBar({ view, send, now }: { view: MatchView; send: Send; now: number }) {
   if (view.phase !== "playing" || view.you.forfeited) return null;
   const v = view.vote;
   const result =
-    v.last && v.last.game === view.game ? (
+    v.last && v.last.game === view.game + 1 ? (
       <span className="vote-result">
         {v.last.hangedSeat === null ? "投票：誰も吊られなかった" : <>投票：<SeatMark seat={v.last.hangedSeat} /> が吊られた</>}
       </span>
     ) : null;
-  if (view.stage !== "accepting") return result ? <div className="vote-bar alert">{result}</div> : null;
+  if (view.stage === "revealing") return result ? <div className="vote-bar">{result}</div> : null;
   if (v.open) {
     return (
-      <div className={`vote-bar open ${v.myBallot === null ? "alert" : ""}`} title="2票以上集まった席が吊られる（同数なら誰も吊られない）。票は締め切りまで変えられる">
+      <div className={`vote-bar open ${v.myBallot === null ? "alert" : ""}`} title="2票以上集まった席が吊られる（同数なら誰も吊られない）。投票の間は票を変えられる。投票の間は出資できない">
         🗳 投票中：吊る席を選んでください{v.myBallot !== null && <>（<SeatMark seat={v.myBallot} /> に投票済み）</>}
       </div>
     );
   }
-  const othersProposed = v.proposals > 0 && !v.myProposal;
+  if (v.proposal) {
+    const left = v.proposal.endsAt - now;
+    const ratio = Math.max(0, Math.min(1, left / v.proposal.windowMs));
+    return (
+      <div className="vote-bar alert proposal">
+        <span className="vote-call">投票の提案</span>
+        {v.right ? (
+          <button
+            className={`small ${v.mySupport ? "on" : ""}`}
+            onClick={() => send({ type: "proposeVote", on: !v.mySupport })}
+            title="時間内に2人以上が賛成すると投票が始まる。賛成した人は投票権を失う（1試合に1回）。もう一度押すと取り消し"
+          >
+            {v.mySupport ? "賛成した" : "賛成"}
+          </button>
+        ) : (
+          <button className="small" disabled title="投票権は1試合に1回。もう使った">
+            賛成
+          </button>
+        )}
+        <span className={`proposal-track ${left <= 3000 ? "ending" : ""}`} aria-hidden="true">
+          <span className="proposal-fill" style={{ width: `${ratio * 100}%` }} />
+        </span>
+      </div>
+    );
+  }
+  const tooLate = view.deadline !== null && view.deadline - now < v.cutoffMs;
   return (
-    <div className={`vote-bar ${othersProposed || result ? "alert" : ""}`}>
+    <div className={`vote-bar ${result ? "alert" : ""}`}>
       {result}
-      {othersProposed && <span className="vote-call">誰かが投票を提案しています</span>}
       {v.right ? (
         <button
-          className={`small ${v.myProposal ? "on" : ""}`}
-          onClick={() => send({ type: "proposeVote", on: !v.myProposal })}
-          title={`${v.needed}人が賛成すると投票が始まる。賛成した人は投票権を失う（1試合に1回）。もう一度押すと取り消し`}
+          className="small"
+          disabled={v.proposed || tooLate}
+          onClick={() => send({ type: "proposeVote", on: true })}
+          title={
+            v.proposed
+              ? "提案は1ゲームに1回まで"
+              : tooLate
+                ? "残り時間が少ないので、このゲームでは提案できない"
+                : "少しのあいだ賛成を受け付け、2人以上が賛成すると投票が始まる。賛成した人は投票権を失う（1試合に1回）"
+          }
         >
-          {v.myProposal ? "提案を取り消す" : "投票を提案"}
+          投票を提案
         </button>
       ) : (
         <span className="muted" title="投票権は1試合に1回。もう使った">
           投票権なし
-        </span>
-      )}
-      {v.proposals > 0 && (
-        <span className="vote-count">
-          賛成 {v.proposals}/{v.needed}
         </span>
       )}
     </div>
@@ -487,15 +515,17 @@ function Tallying() {
 }
 
 /** 残り時間：縮んでいく輪 */
-function TimerRing({ deadline, thinkMs, now }: { deadline: number | null; thinkMs: number; now: number }) {
+/** 残り時間の輪。投票イベントの間も時計は止まらないので、輪は1本のまま色だけ変える */
+function TimerRing({ deadline, thinkMs, now, voting }: { deadline: number | null; thinkMs: number; now: number; voting: boolean }) {
   const left = remainingSec(deadline, now);
   if (left === null || deadline === null) return null;
   const ratio = Math.max(0, Math.min(1, (deadline - now) / thinkMs));
   const r = 18;
   const c = 2 * Math.PI * r;
+  const cls = `ring${left <= 10 ? " urgent" : ""}${voting ? " voting" : ""}`;
   return (
-    <svg className={left <= 10 ? "ring urgent" : "ring"} viewBox="0 0 44 44" width="44" height="44" aria-label={`残り${left}秒`}>
-      <title>{`残り${left}秒`}</title>
+    <svg className={cls} viewBox="0 0 44 44" width="44" height="44" aria-label={`${voting ? "投票中・" : ""}残り${left}秒`}>
+      <title>{`${voting ? "投票中・" : ""}残り${left}秒`}</title>
       <circle cx="22" cy="22" r={r} className="ring-bg" />
       <circle cx="22" cy="22" r={r} className="ring-fg" strokeDasharray={c} strokeDashoffset={c * (1 - ratio)} />
     </svg>
@@ -534,9 +564,10 @@ function Seat({
 }) {
   const state = seatState(seat, view.phase === "playing");
   const mine = checks.filter((c) => c.seat === seat.seat);
+  // 所持金確認は投票の間も使える（見えるのは、そのゲームの開始時の所持金）
   const canCheck =
     view.phase === "playing" &&
-    view.stage === "accepting" &&
+    view.stage !== "revealing" &&
     view.you.moneyChecksLeft > 0 &&
     !view.you.forfeited &&
     !seat.forfeited;
@@ -566,7 +597,7 @@ function Seat({
         <button
           className={`small vote-btn ${voted ? "on" : ""}`}
           onClick={() => send({ type: "vote", seat: seat.seat })}
-          title="この席を吊る票を入れる（締め切りまで変えられる）"
+          title="この席を吊る票を入れる（投票の間は変えられる）"
         >
           {voted ? "🗳 投票済み" : "🗳 吊る"}
         </button>
@@ -723,8 +754,8 @@ function ContributionForm({ view, send }: { view: MatchView; send: Send }) {
   const [text, setText] = useState(view.you.input === null ? "" : String(view.you.input));
   const amount = parseAmount(text, money);
   const confirmed = view.you.confirmed;
-  // 集計中は締め切った後なので、入力も確定もできない
-  const closed = view.stage === "revealing";
+  // 集計中は締め切った後なので、入力も確定もできない。投票の間も出資の操作は止まる
+  const closed = view.stage !== "accepting";
   const locked = confirmed || closed;
 
   const set = (v: number) => {
@@ -763,7 +794,7 @@ function ContributionForm({ view, send }: { view: MatchView; send: Send }) {
         </button>
       </div>
       {closed ? (
-        <button className="confirm done" disabled title="集計中">
+        <button className="confirm done" disabled title={view.stage === "voting" ? "投票中" : "集計中"}>
           ✉
         </button>
       ) : confirmed ? (
