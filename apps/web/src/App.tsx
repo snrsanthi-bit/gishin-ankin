@@ -170,7 +170,7 @@ function Login(props: { options: AuthOptions; error: string | null; onDevLogin: 
   const { options } = props;
   return (
     <main className="screen center">
-      <h1 className="logo">疑心暗金</h1>
+      <TitleLogo />
       <p className="lead">4人で出資額を決め合う心理戦</p>
       {options.discord && (
         <a className="button primary big" href="/auth/discord">
@@ -204,6 +204,15 @@ function Login(props: { options: AuthOptions; error: string | null; onDevLogin: 
   );
 }
 
+/** タイトルのロゴ（ログイン・つながらないときの画面） */
+function TitleLogo() {
+  return (
+    <h1 className="title-logo">
+      <img src="/logo.webp" alt="疑心暗金" width={780} height={267} />
+    </h1>
+  );
+}
+
 /** ログインの画面の下：遊び方・規約・クレジット */
 function HelpLinks() {
   const [open, setOpen] = useState<HelpTab | null>(null);
@@ -228,7 +237,7 @@ function HelpLinks() {
 function Offline({ onRetry }: { onRetry: () => void }) {
   return (
     <main className="screen center">
-      <h1 className="logo">疑心暗金</h1>
+      <TitleLogo />
       <p className="lead">サーバーにつながりません</p>
       <button onClick={onRetry}>もう一度</button>
     </main>

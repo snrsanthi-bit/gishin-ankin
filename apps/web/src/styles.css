@@ -113,6 +113,17 @@ input.invalid {
 .logo.small {
   font-size: 1.1rem;
 }
+/* タイトルのロゴ（黒い背景の絵なので、ふちをぼかして画面の色になじませる） */
+.title-logo {
+  margin: 0;
+  line-height: 0;
+}
+.title-logo img {
+  width: min(560px, 86vw);
+  height: auto;
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%);
+  mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%);
+}
 .lead {
   color: var(--muted);
 }
