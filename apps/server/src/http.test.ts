@@ -240,7 +240,7 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
     const bought = await postJson(`${base}/api/items`, { item: "chair" }, cookie);
     assert.equal(bought.status, 200);
     const body = (await bought.json()) as { life: { cash: number; items: string[] } };
-    assert.deepEqual([body.life.cash, body.life.items], [240, ["mirror", "chair"]]);
+    assert.deepEqual([body.life.cash, body.life.items], [150, ["mirror", "chair"]]);
     const twice = await postJson(`${base}/api/items`, { item: "chair" }, cookie);
     assert.equal(twice.status, 409);
     assert.equal((await postJson(`${base}/api/items`, { item: "chair" })).status, 401);
@@ -249,13 +249,13 @@ test("人生のお金：/api/me で今の人生が分かり（初めてなら作
     const ore = await postJson(`${base}/api/ores/buy`, { kind: "copper" }, cookie);
     assert.equal(ore.status, 200);
     const oreLife = ((await ore.json()) as { life: { cash: number; ores: { id: string }[] } }).life;
-    assert.deepEqual([oreLife.cash, oreLife.ores.length], [214, 1]);
+    assert.deepEqual([oreLife.cash, oreLife.ores.length], [124, 1]);
     const sold = await postJson(`${base}/api/ores/sell`, { oreId: oreLife.ores[0]?.id }, cookie);
-    assert.equal(((await sold.json()) as { life: { cash: number } }).life.cash, 237);
+    assert.equal(((await sold.json()) as { life: { cash: number } }).life.cash, 147);
 
     // プロフィールと牌譜（本人だけ）
     const profile = await fetch(`${base}/api/profile`, { headers: { cookie } });
-    assert.equal(((await profile.json()) as { profile: { netWorth: number } }).profile.netWorth, 237);
+    assert.equal(((await profile.json()) as { profile: { netWorth: number } }).profile.netWorth, 147);
     const records = await fetch(`${base}/api/records`, { headers: { cookie } });
     assert.deepEqual(((await records.json()) as { records: unknown[] }).records, []);
     assert.equal((await fetch(`${base}/api/records/nope`, { headers: { cookie } })).status, 404);
