@@ -51,10 +51,16 @@ export type RoomConfig = {
   botConfirmMaxMs: number;
   /** 人間が全員確定したあと、Botが確定を押すまでの最大の時間（全員確定による早期進行を止めないため） */
   botQuickMs: number;
-  /** 投票が始まるのに必要な「開く」の賛成の数（決定事項3-3） */
+  /** 投票が始まるのに必要な賛成の数（提案した人を含む。決定事項3-3） */
   voteProposalsNeeded: number;
   /** 吊るのに必要な票の数（一番多い席がこれ以上。同数なら吊らない） */
   votesToHang: number;
+  /** 提案への賛成を受け付ける時間（ミリ秒）。2人目で打ち切らず、最後まで待つ */
+  proposalWindowMs: number;
+  /** 投票イベントの長さの上限（ミリ秒）。全員が投票したら早く終わる */
+  voteMs: number;
+  /** 受付の残りがこれを切ったら提案できない。賛成の受付もこの時点で打ち切る（ミリ秒） */
+  voteCutoffMs: number;
 };
 
 export const DEFAULT_ROOM_CONFIG: RoomConfig = {
@@ -69,6 +75,9 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   botQuickMs: 3_000,
   voteProposalsNeeded: 2,
   votesToHang: 2,
+  proposalWindowMs: 15_000,
+  voteMs: 30_000,
+  voteCutoffMs: 60_000,
 };
 
 /** 本番か練習試合か。練習試合ではお金が動かず、空いた席にBotが座る */
@@ -83,8 +92,10 @@ export const BOT_ID_PREFIX = "bot:";
 
 export type RoomPhase = "waiting" | "playing" | "finished";
 
-/** 試合中の段階：出資の受付中か、締め切って集計中（結果表示待ち）か */
-export type RoomStage = "accepting" | "revealing";
+/**
+ * 試合中の段階：出資の受付中／投票イベント中（出資の操作は止まる。時計は止めない）／締め切って集計中（結果表示待ち）
+ */
+export type RoomStage = "accepting" | "voting" | "revealing";
 
 type Player = {
   id: string;
@@ -113,21 +124,28 @@ export type SeatView = {
   hanged: boolean;
 };
 
-/** 投票（決定事項3-3）の画面情報 */
+/**
+ * 投票（決定事項3-3）の画面情報。
+ * 賛成の数は送らない（残っている投票権の数が分からないようにするため。通信を覗いても分からないよう、そもそも渡さない）
+ */
 export type VoteView = {
-  /** 自分の投票権が残っているか */
+  /** 自分の投票権が残っているか（本人にだけ見える） */
   right: boolean;
-  /** このゲームで「投票を開く」に賛成した人数（誰かは出さない） */
-  proposals: number;
-  /** 投票が始まるのに必要な賛成の数 */
-  needed: number;
-  /** 自分が賛成しているか */
-  myProposal: boolean;
-  /** このゲームで投票が開いているか（締め切りで集計し、結果発表で吊られた席を出す） */
+  /** 自分がこのゲームですでに提案したか（提案は1人1ゲームに1回） */
+  proposed: boolean;
+  /** 受付の残りがこれを切ったら提案できない（ミリ秒） */
+  cutoffMs: number;
+  /** 賛成の受付中なら、その締め切りと受付の長さ（バーの表示用）と、自分の提案か。ほかの人の誰が提案したか・何人が賛成したかは出さない */
+  proposal: { endsAt: number; windowMs: number; mine: boolean } | null;
+  /** 自分が今の提案に賛成しているか */
+  mySupport: boolean;
+  /** 投票イベント中か */
   open: boolean;
+  /** 投票イベントの締め切り（チュートリアルでは時間の制限がないので null） */
+  endsAt: number | null;
   /** 自分が票を入れた席 */
   myBallot: number | null;
-  /** 直前に行われた投票の結果。吊られた席がなければ null（同数や2票未満） */
+  /** 直前に行われた投票の結果。game はその投票をしたゲームの番号（1から）。吊られた席がなければ null（同数や2票未満） */
   last: { game: number; hangedSeat: number | null } | null;
 };
 
@@ -235,14 +253,14 @@ export class Room {
   private readonly joining: string[] = [];
   /** Botに席を引き継いで部屋を出た人（受け付け係が取り出して、部屋とのつながりを外す） */
   private replaced: string[] = [];
-  /** このゲームで「投票を開く」に賛成した席 */
-  private proposals = new Set<number>();
-  /** このゲームで投票が開いているか */
-  private voteOpen = false;
-  /** 投票：票を入れた席 → 入れた先の席 */
+  /** 賛成を受け付けている提案。supporters は提案した人を含む賛成した席 */
+  private proposal: { endsAt: number; proposer: number; supporters: Set<number> } | null = null;
+  /** このゲームで提案した席（提案は1人1ゲームに1回） */
+  private proposedThisGame = new Set<number>();
+  /** 投票イベントの締め切り（チュートリアルでは無限） */
+  private voteEndsAt: number | null = null;
+  /** 投票：票を入れた席 → 入れた先の席（そのゲームの間は残す。チュートリアルの確認に使う） */
   private ballots = new Map<number, number>();
-  /** 締め切りで集計したが、まだ表示していない投票の結果（表示の瞬間に吊る） */
-  private pendingVote: { hangedSeat: number | null } | null = null;
   /** この試合で行われた投票（牌譜に残す） */
   private readonly votes: VoteRecord[] = [];
   /** チュートリアル：このゲームで所持金確認をしたか */
@@ -308,6 +326,7 @@ export class Room {
       case "propose":
         return "チュートリアルでは、投票の提案はBotがします";
       case "vote":
+        if (step.check && !this.tutorialChecked) return `先に ${betrayer} の所持金を確認してください`;
         return arg === this.betrayerSeat() ? null : `${betrayer} に票を入れてください`;
       case "confirm":
         if (step.check && !this.tutorialChecked) return `先に ${betrayer} の所持金を確認してください`;
@@ -383,7 +402,7 @@ export class Room {
     player.input = null;
     player.confirmed = false;
     player.botConfirmAt = null;
-    if (this.phase === "playing" && this.stage === "accepting") this.prepareBot(player, now);
+    if (this.phase === "playing" && this.stage !== "revealing") this.prepareBot(player, now);
   }
 
   private newBotId(): string {
@@ -415,7 +434,7 @@ export class Room {
     player.confirmed = false;
     const { botConfirmMinMs: min, botConfirmMaxMs: max } = this.config;
     player.botConfirmAt = now + min + Math.floor(this.rng() * Math.max(0, max - min));
-    this.botVote(player);
+    this.botVote(player, now);
   }
 
   /** 受付の始まり：途中参加の人をBotの席に座らせ、Botに決めさせる */
@@ -433,64 +452,129 @@ export class Room {
       seatOwner.confirmed = false;
       seatOwner.moneyChecksLeft = this.config.moneyChecksPerMatch;
     }
-    // 投票の賛成・票はゲームごとに数え直す（投票権は試合を通して1回）
-    this.proposals.clear();
-    this.voteOpen = false;
+    // 提案・票はゲームごとに数え直す（投票権は試合を通して1回）
+    this.proposal = null;
+    this.proposedThisGame.clear();
+    this.voteEndsAt = null;
     this.ballots.clear();
     this.tutorialChecked = false;
     for (const p of this.players) if (p.bot) this.prepareBot(p, now);
-    // チュートリアル：台本のゲームでは、裏切っていないBot2人が投票を開く
+    // チュートリアル：台本のゲームでは、裏切っていないBotの1人が提案し、もう1人が賛成して、すぐ投票イベントになる
+    // （チュートリアルには時間の制限がないので、賛成の受付は待たない）
     if (this.tutorialStep()?.botsVote) {
-      for (const p of this.players.filter((x) => x.bot && x.seat !== this.betrayerSeat()).slice(0, 2)) this.propose(p, true);
+      const supporters = this.players.filter((x) => x.bot && x.seat !== this.betrayerSeat()).slice(0, this.config.voteProposalsNeeded);
+      for (const p of supporters) this.proposedThisGame.add(p.seat);
+      this.openVoting(now, new Set(supporters.map((p) => p.seat)));
     }
   }
 
   /**
-   * 「投票を開く」への賛成（on=false で取り消し）。投票権のある2人以上が賛成したら投票が始まり、
-   * 賛成した人は投票権を失う（決定事項3-3）
+   * 投票の提案と賛成（決定事項3-3）。賛成の受付中でなければ新しく提案し、受付中ならその提案に賛成する（on=false で取り消し）。
+   * 受付は proposalWindowMs のあいだ最後まで続き、締め切りの時点で賛成（提案した人を含む）が2人以上なら投票イベントが始まる。
+   * そのとき賛成した全員が投票権を失う。1人だけなら提案は消え、誰も投票権を失わない
    */
-  proposeVote(id: string, on: boolean): Result {
+  proposeVote(id: string, on: boolean, now: number): Result {
     const player = this.players.find((p) => p.id === id && !p.bot);
     if (!player) return err("この部屋の参加者ではありません");
-    return this.propose(player, on);
+    return this.propose(player, on, now);
   }
 
-  private propose(player: Player, on: boolean): Result {
+  private propose(player: Player, on: boolean, now: number): Result {
     const match = this.match;
     if (this.phase !== "playing" || !match) return err("試合中ではありません");
+    if (this.stage === "voting") return err("投票はもう始まっています");
     if (this.stage !== "accepting") return err("集計中は提案できません");
     if (match.seats[player.seat]?.forfeited) return err("棄権した席は提案できません");
-    if (this.voteOpen) return err("投票はもう始まっています");
+    if (!on) {
+      this.proposal?.supporters.delete(player.seat);
+      return ok(undefined);
+    }
     if (!player.voteRight) return err("投票権はもう使いました");
-    if (on) {
+    if (!player.bot) {
       const guard = this.tutorialGuard(player, "propose");
       if (guard) return err(guard);
     }
-    if (!on) {
-      this.proposals.delete(player.seat);
+    if (this.proposal) {
+      this.proposal.supporters.add(player.seat);
       return ok(undefined);
     }
-    this.proposals.add(player.seat);
-    if (this.proposals.size >= this.config.voteProposalsNeeded) {
-      this.voteOpen = true;
-      for (const p of this.players) if (this.proposals.has(p.seat)) p.voteRight = false;
-      this.proposals.clear();
-    }
+    if (this.proposedThisGame.has(player.seat)) return err("提案は1ゲームに1回までです");
+    const deadline = this.deadline ?? now;
+    if (deadline - now < this.config.voteCutoffMs) return err("残り時間が少ないので、このゲームでは提案できません");
+    this.proposedThisGame.add(player.seat);
+    this.proposal = {
+      endsAt: Math.min(now + this.config.proposalWindowMs, deadline - this.config.voteCutoffMs),
+      proposer: player.seat,
+      supporters: new Set([player.seat]),
+    };
+    this.botsConsiderSupport();
     return ok(undefined);
   }
 
-  /** 投票：吊る席を選ぶ（締め切りまで変えられる）。投票権がなくても票は入れられる。自分と、もう吊られた席には入れられない */
-  castVote(id: string, targetSeat: number): Result {
+  /** 新しい提案が出たら、投票権の残っているBotが賛成するかを決める（連続が途切れたあとは賛成しやすい） */
+  private botsConsiderSupport(): void {
+    const match = this.match;
+    const proposal = this.proposal;
+    if (!match || !proposal || this.kind === "tutorial") return;
+    const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
+    for (const p of this.players) {
+      if (!p.bot || !p.voteRight || proposal.supporters.has(p.seat) || match.seats[p.seat]?.forfeited) continue;
+      if (this.rng() < (broke ? 0.5 : 0.15)) proposal.supporters.add(p.seat);
+    }
+  }
+
+  /** 賛成の受付の締め切り：2人以上なら投票イベントを始め、そうでなければ提案を消す */
+  private resolveProposal(at: number): void {
+    const proposal = this.proposal;
+    if (!proposal) return;
+    this.proposal = null;
+    if (proposal.supporters.size >= this.config.voteProposalsNeeded) this.openVoting(at, proposal.supporters);
+  }
+
+  /** 投票イベントを始める：賛成した人は投票権を失う。出資の操作は止まり、確定は全員分外れる（入力した額は残す） */
+  private openVoting(at: number, supporters: Set<number>): void {
+    for (const p of this.players) if (supporters.has(p.seat)) p.voteRight = false;
+    this.proposal = null;
+    this.stage = "voting";
+    this.voteEndsAt = this.kind === "tutorial" ? Number.POSITIVE_INFINITY : at + this.config.voteMs;
+    this.ballots.clear();
+    for (const p of this.players) p.confirmed = false;
+    for (const p of this.players) if (p.bot) this.botVote(p, at);
+  }
+
+  /** 投票イベントの終わり：集計して、吊られた席はそのゲームから罰が効く。出資の受付に戻る（時計は止めていない） */
+  private endVoting(at: number): void {
+    const match = this.match;
+    if (!match) return;
+    const hangedSeat = this.tallyVotes();
+    if (hangedSeat !== null) this.match = hangSeat(match, hangedSeat);
+    this.votes.push({ game: match.gamesPlayed + 1, hangedSeat });
+    this.stage = "accepting";
+    this.voteEndsAt = null;
+    if (this.kind === "tutorial") return;
+    // 確定が外れたので、Botはもう一度確定を押す
+    const { botConfirmMinMs: min, botConfirmMaxMs: max } = this.config;
+    for (const p of this.players) {
+      if (p.bot && !match.seats[p.seat]?.forfeited) p.botConfirmAt = at + min + Math.floor(this.rng() * Math.max(0, max - min));
+    }
+  }
+
+  /** 投票：吊る席を選ぶ（投票イベントの間は変えられる）。投票権がなくても票は入れられる。自分と、もう吊られた席には入れられない */
+  castVote(id: string, targetSeat: number, now: number): Result {
     const player = this.players.find((p) => p.id === id && !p.bot);
     if (!player) return err("この部屋の参加者ではありません");
-    return this.ballot(player, targetSeat);
+    const r = this.ballot(player, targetSeat);
+    // 全員が投票したら、その場で集計して出資に戻る
+    if (r.ok && this.match && this.players.filter((p) => !this.match?.seats[p.seat]?.forfeited).every((p) => this.ballots.has(p.seat))) {
+      this.endVoting(now);
+    }
+    return r;
   }
 
   private ballot(player: Player, targetSeat: number): Result {
     const match = this.match;
     if (this.phase !== "playing" || !match) return err("試合中ではありません");
-    if (this.stage !== "accepting") return err("集計中は投票できません");
-    if (!this.voteOpen) return err("投票は開いていません");
+    if (this.stage !== "voting") return err("投票は開いていません");
     if (match.seats[player.seat]?.forfeited) return err("棄権した席は投票できません");
     if (targetSeat === player.seat) return err("自分には投票できません");
     const target = match.seats[targetSeat];
@@ -523,25 +607,25 @@ export class Room {
   }
 
   /**
-   * Botの投票：連続が途切れたあとは「開く」に賛成しやすい。投票が開いたら、ほかの席で一番お金を持っている席に入れる
+   * Botの投票：連続が途切れたあとは提案しやすい。投票イベントでは、ほかの席で一番お金を持っている席に入れる
    * （人間が所持金確認や1位の通知から推理するのに近い形。外れることもある）
    */
-  private botVote(player: Player): void {
+  private botVote(player: Player, now: number): void {
     const match = this.match;
-    if (!match || this.stage !== "accepting") return;
+    if (!match || match.seats[player.seat]?.forfeited) return;
+    if (this.stage === "accepting") {
+      if (this.kind === "tutorial" || this.proposal || this.proposedThisGame.has(player.seat) || !player.voteRight) return;
+      const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
+      if (broke && this.rng() < 0.4) this.propose(player, true, now);
+      return;
+    }
+    if (this.stage !== "voting" || this.ballots.has(player.seat)) return;
     if (this.kind === "tutorial") {
-      // 台本：投票が開いたら、Botは全員、人間に入れる（人間が吊られる）
-      if (!this.voteOpen || this.ballots.has(player.seat)) return;
+      // 台本：Botは全員、人間に入れる（人間が吊られる）
       const human = this.players.find((p) => !p.bot)?.seat ?? 0;
       this.ballots.set(player.seat, human);
       return;
     }
-    if (!this.voteOpen) {
-      const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
-      if (broke && player.voteRight && !this.proposals.has(player.seat) && this.rng() < 0.4) this.propose(player, true);
-      return;
-    }
-    if (this.ballots.has(player.seat)) return;
     const others = match.seats.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== player.seat && !s.forfeited && !s.hanged);
     if (others.length === 0) return;
     const richest = others.reduce((a, b) => (b.s.money > a.s.money ? b : a));
@@ -577,12 +661,14 @@ export class Room {
     this.beginAccepting(now);
   }
 
-  private playing(id: string): Result<{ player: Player; match: MatchState }> {
+  /** 試合中の操作の前提。投票イベント中は出資の操作（入力・確定）ができない。所持金確認はできる */
+  private playing(id: string, allowDuringVote = false): Result<{ player: Player; match: MatchState }> {
     const player = this.players.find((p) => p.id === id);
     if (!player) return err("この部屋の参加者ではありません");
     if (this.phase !== "playing" || !this.match) return err("試合中ではありません");
     if (this.match.seats[player.seat]?.forfeited) return err("棄権しています");
     if (this.stage === "revealing") return err("集計中です");
+    if (this.stage === "voting" && !allowDuringVote) return err("投票中は出資の操作ができません");
     return ok({ player, match: this.match });
   }
 
@@ -614,7 +700,7 @@ export class Room {
 
   /** 所持金確認：相手の「ゲーム開始時の」所持金。入力中の出資額は反映しない。相手には通知しない */
   checkMoney(id: string, targetSeat: number): Result<number> {
-    const r = this.playing(id);
+    const r = this.playing(id, true);
     if (!r.ok) return r;
     const { player, match } = r.value;
     if (player.moneyChecksLeft <= 0) return err("所持金確認は、この試合ではもう使いました");
@@ -629,33 +715,48 @@ export class Room {
 
   /**
    * 時間を進める。状態が変わったら true。
-   * 1. 受付中：締め切りを過ぎたか、参加中の全員が確定していたら締め切って、集計中にする
-   * 2. 集計中：表示の時刻になったら、結果を反映して次のゲーム（または試合終了）へ
-   * 間が0なら、1と2が同じ呼び出しで続けて起きる
+   * 1. 賛成の受付の締め切りを過ぎたら、2人以上なら投票イベントを始め、そうでなければ提案を消す
+   * 2. 投票イベント中：全員が投票したか、時間が来たら集計して吊り、出資の受付に戻る（時計は止めていない）
+   * 3. 受付中：締め切りを過ぎたか、参加中の全員が確定していたら締め切って、集計中にする
+   *    （賛成の受付中は、全員確定でも早く締め切らない）
+   * 4. 集計中：表示の時刻になったら、結果を反映して次のゲーム（または試合終了）へ
+   * 間が0なら、3と4が同じ呼び出しで続けて起きる
    */
   tick(now: number): boolean {
     if (this.phase !== "playing" || !this.match) return false;
     let changed = false;
+    const active = () => this.players.filter((p) => !this.match?.seats[p.seat]?.forfeited);
+    if (this.stage === "accepting" && this.proposal && now >= this.proposal.endsAt) {
+      this.resolveProposal(Math.min(now, this.proposal.endsAt));
+      changed = true;
+    }
+    if (this.stage === "voting") {
+      // 途中でBotに引き継がれた席なども、票を入れる
+      for (const p of active()) if (p.bot && !this.ballots.has(p.seat)) this.botVote(p, now);
+      const allVoted = active().every((p) => this.ballots.has(p.seat));
+      const timeUp = now >= (this.voteEndsAt ?? now) || (this.deadline !== null && now >= this.deadline);
+      if (allVoted || timeUp) {
+        this.endVoting(now);
+        changed = true;
+      }
+    }
     if (this.stage === "accepting" && this.deadline !== null) {
-      const match = this.match;
-      const active = this.players.filter((p) => !match.seats[p.seat]?.forfeited);
+      const players = active();
       // 人間が全員確定したら、Botも少しあとに確定する（Botが早期進行を止めないように）
-      const humans = active.filter((p) => !p.bot);
+      const humans = players.filter((p) => !p.bot);
       if (humans.length > 0 && humans.every((p) => p.confirmed)) {
-        for (const p of active) {
+        for (const p of players) {
           if (p.bot && !p.confirmed && p.botConfirmAt !== null) p.botConfirmAt = Math.min(p.botConfirmAt, now + this.config.botQuickMs);
         }
       }
-      // 投票が開いたら、Botも票を入れる（開いたのが人間の賛成でも）
-      if (this.voteOpen) for (const p of active) if (p.bot && !this.ballots.has(p.seat)) this.botVote(p);
-      for (const p of active) {
+      for (const p of players) {
         if (p.bot && !p.confirmed && p.botConfirmAt !== null && now >= p.botConfirmAt) {
           p.confirmed = true;
           changed = true;
         }
       }
-      const allConfirmed = active.length > 0 && active.every((p) => p.confirmed);
-      if (allConfirmed || now >= this.deadline) {
+      const allConfirmed = players.length > 0 && players.every((p) => p.confirmed);
+      if ((allConfirmed && !this.proposal) || now >= this.deadline) {
         this.close(now);
         changed = true;
       }
@@ -681,7 +782,7 @@ export class Room {
     }
     const inputs: Contribution[] = this.players.map((p) => p.input);
     this.pending = resolveGame(this.config.rules, this.match, inputs);
-    this.pendingVote = this.voteOpen ? { hangedSeat: this.tallyVotes() } : null;
+    this.proposal = null;
     for (const p of this.players) {
       p.input = null;
       p.confirmed = false;
@@ -698,12 +799,6 @@ export class Room {
     this.pending = null;
     this.match = state;
     this.history.push(result);
-    if (this.pendingVote) {
-      const { hangedSeat } = this.pendingVote;
-      if (hangedSeat !== null) this.match = hangSeat(this.match, hangedSeat);
-      this.votes.push({ game: this.history.length, hangedSeat });
-      this.pendingVote = null;
-    }
     this.stage = "accepting";
     this.revealAt = null;
     if (state.finished) {
@@ -783,10 +878,14 @@ export class Room {
       })),
       vote: {
         right: player.voteRight,
-        proposals: this.proposals.size,
-        needed: this.config.voteProposalsNeeded,
-        myProposal: this.proposals.has(player.seat),
-        open: this.voteOpen && this.stage === "accepting",
+        proposed: this.proposedThisGame.has(player.seat),
+        cutoffMs: this.config.voteCutoffMs,
+        proposal: this.proposal
+          ? { endsAt: this.proposal.endsAt, windowMs: this.config.proposalWindowMs, mine: this.proposal.proposer === player.seat }
+          : null,
+        mySupport: this.proposal?.supporters.has(player.seat) ?? false,
+        open: this.stage === "voting",
+        endsAt: this.voteEndsAt !== null && Number.isFinite(this.voteEndsAt) ? this.voteEndsAt : null,
         myBallot: this.ballots.get(player.seat) ?? null,
         last: this.votes.at(-1) ?? null,
       },

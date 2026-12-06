@@ -189,12 +189,12 @@ export class Hub {
         break;
       }
       case "proposeVote": {
-        const r = room.proposeVote(id, msg.on);
+        const r = room.proposeVote(id, msg.on, now);
         if (!r.ok) return send(conn, { type: "error", message: r.error });
         break;
       }
       case "vote": {
-        const r = room.castVote(id, msg.seat);
+        const r = room.castVote(id, msg.seat, now);
         if (!r.ok) return send(conn, { type: "error", message: r.error });
         break;
       }
