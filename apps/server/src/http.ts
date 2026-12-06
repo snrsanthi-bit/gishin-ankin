@@ -16,7 +16,7 @@
  *   GET  /api/records        牌譜の一覧（手帳）。今の人生で終えた試合
  *   GET  /api/records/:id    牌譜（1試合）
  *   POST /api/ores/buy       鉱石を買う { kind }
- *   POST /api/ores/sell      鉱石を売る { oreId }
+ *   POST /api/ores/sell      鉱石を売る { oreId } か { kind }（種類だけなら、損の少ないものから自動で選ぶ）
  *
  * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
  */
@@ -134,7 +134,7 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         const r =
           path === "/api/ores/buy"
             ? await options.lives.buyOre(account.id, v.kind, now())
-            : await options.lives.sellOre(account.id, v.oreId, now());
+            : await options.lives.sellOre(account.id, v.oreId, now(), v.kind);
         return r.ok ? json(res, 200, { life: r.life }) : json(res, 409, { error: r.error });
       }
 

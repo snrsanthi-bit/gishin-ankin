@@ -153,6 +153,15 @@ describe("LifeService", () => {
       assert.equal(r.life.market.find((m) => m.kind === "silver")?.stock, 18);
     });
 
+    test("種類だけ指定して売ると、その種類のうち損の少ないものから売る", async () => {
+      await lives.buyOre("a", "copper", T0);
+      await lives.buyOre("a", "gold", T0);
+      const r = await lives.sellOre("a", undefined, T0, "gold");
+      assert.ok(r.ok);
+      assert.deepEqual(r.life.ores.map((o) => o.kind), ["copper"]);
+      assert.equal((await lives.sellOre("a", undefined, T0, "silver")).ok, false, "持っていない種類は売れない");
+    });
+
     test("持っていない鉱石は売れない。売っていない種類は買えない。在庫が0なら買えない", async () => {
       assert.equal((await lives.sellOre("a", "nope", T0)).ok, false);
       assert.equal((await lives.buyOre("a", "platinum", T0)).ok, false);
@@ -178,6 +187,7 @@ describe("LifeService", () => {
       const copper = v.market.find((m) => m.kind === "copper");
       // 在庫 36 → 37 で、相場 ⌊25×36÷37⌋ ＝ 24
       assert.deepEqual([copper?.stock, copper?.price], [37, 24]);
+      assert.deepEqual(copper?.history, [25, 24], "相場の推移：最初の相場と、試合のあとの相場");
     });
 
     test("人生が終わると、持っていた鉱石は差し押さえ。少しずつ在庫に戻る", async () => {

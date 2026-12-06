@@ -239,6 +239,7 @@ function Credits() {
       <section>
         <h3>疑心暗金</h3>
         <ul>
+          <li>ロゴ：Google Stitch で AI 生成</li>
           <li>部屋の絵：Google Stitch で AI 生成</li>
         </ul>
       </section>

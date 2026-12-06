@@ -75,7 +75,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -423,6 +423,18 @@ class PostgresTx implements Tx {
       [lifeId],
     );
     return r.rowCount ?? 0;
+  }
+
+  async addPriceHistory(kind: string, price: number, at: Date): Promise<void> {
+    await this.query("INSERT INTO ore_price_history (kind, price, recorded_at) VALUES ($1, $2, $3)", [kind, price, at]);
+  }
+
+  async listPriceHistory(kind: string, limit: number): Promise<number[]> {
+    const r = await this.query<{ price: number }>(
+      "SELECT price FROM (SELECT id, price FROM ore_price_history WHERE kind = $1 ORDER BY id DESC LIMIT $2) h ORDER BY id",
+      [kind, limit],
+    );
+    return r.rows.map((x) => Number(x.price));
   }
 
   async listMarket(): Promise<OreMarketRow[]> {

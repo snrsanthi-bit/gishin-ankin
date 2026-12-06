@@ -228,6 +228,10 @@ export interface Tx {
   /** 人生が持っている鉱石をすべて差し押さえにする。差し押さえた数を返す */
   seizeOres(lifeId: string): Promise<number>;
   listMarket(): Promise<OreMarketRow[]>;
+  /** 相場の履歴に1行足す */
+  addPriceHistory(kind: string, price: number, at: Date): Promise<void>;
+  /** 相場の履歴（新しいほうから limit 件を、古い順に並べて） */
+  listPriceHistory(kind: string, limit: number): Promise<number[]>;
   /** 種類ごとに書く（なければ作る） */
   saveMarket(row: OreMarketRow): Promise<void>;
   /** 人生の取引の相場（種類 → 万円）。まだなければ空 */

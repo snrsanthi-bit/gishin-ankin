@@ -122,6 +122,7 @@ export function useAuth() {
   const buyItem = useCallback((item: string) => trade("/api/items", { item }), [trade]);
   const buyOre = useCallback((kind: string) => trade("/api/ores/buy", { kind }), [trade]);
   const sellOre = useCallback((oreId: string) => trade("/api/ores/sell", { oreId }), [trade]);
+  const sellOreKind = useCallback((kind: string) => trade("/api/ores/sell", { kind }), [trade]);
 
-  return { state, error, refresh, loginDev, logout, startNewLife, buyItem, buyOre, sellOre };
+  return { state, error, refresh, loginDev, logout, startNewLife, buyItem, buyOre, sellOre, sellOreKind };
 }

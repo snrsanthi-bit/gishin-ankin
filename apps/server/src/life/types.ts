@@ -31,7 +31,20 @@ export type LifeView = {
   /** 持っている鉱石。sell は今売ったときの値段（取引の相場の売値） */
   ores: { id: string; kind: OreKind; paid: number; collateral: number; sell: number }[];
   /** 鉱石市場（取引の相場：自分の試合が終わった時点の相場）。stock は運営の在庫 */
-  market: { kind: OreKind; name: string; price: number; buy: number; sell: number; collateralBp: number; stock: number }[];
+  market: {
+    kind: OreKind;
+    name: string;
+    price: number;
+    buy: number;
+    sell: number;
+    collateralBp: number;
+    /** 買値・売値の倍率（相場比、bp） */
+    buyBp: number;
+    sellBp: number;
+    stock: number;
+    /** 相場の推移（古い順。本番の試合が終わるたびに1つ増える。最後が今の相場） */
+    history: number[];
+  }[];
 };
 
 /** 試合後の処理の結果（本人にだけ送る） */
