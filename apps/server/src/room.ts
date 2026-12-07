@@ -121,6 +121,8 @@ type Player = {
   bot: Bot | null;
   /** Botの推理（Botだけ）。人間に見える情報（自分の確認の結果）だけから作る */
   mind: BotMind | null;
+  /** Bot住人か（本番の席に座るBot。id はアカウントの id で、人生のお金が動く） */
+  resident: boolean;
   /** Botが確定を押す時刻 */
   botConfirmAt: number | null;
   /** 投票権（1試合に1回）。「投票を開く」に賛成して投票が始まると失う（決定事項3-3） */
@@ -134,7 +136,8 @@ type Player = {
  *   （試算：手がかりのないまま吊ると、まじめな人を吊ってただ乗りを助ける。claude/試算結果_2026-12-07_投票.md）
  */
 type BotMind = {
-  kind: BotKind;
+  /** Botの性格（Bot住人は "resident"） */
+  kind: BotKind | "resident";
   /** 前のゲームの出資額の確認を選ぶか（false なら所持金確認） */
   buysLastCheck: boolean;
   /** 席 → 確認の結果（1：怪しい／-1：怪しくない） */
@@ -262,7 +265,7 @@ export type RoomView =
 
 /** 試合の結果のまとめ（人生のお金の処理と、DBへの保存に使う） */
 export type MatchSummary = {
-  seats: { playerId: string; seat: number; money: number; bot: boolean }[];
+  seats: { playerId: string; seat: number; money: number; bot: boolean; resident?: boolean }[];
   draw: boolean;
   bonusTotalYen: number;
   remainderYen: number;
@@ -391,6 +394,26 @@ export class Room {
       this.players.push(p);
     }
     this.start(now);
+    return ok(undefined);
+  }
+
+  /**
+   * 本番の空いた席にBot住人を座らせる（待っている人間のあとで）。そろったら試合を始める。
+   * 住人の id はアカウントの id。頭（出資の決め方）と、確認の選び方を渡す
+   */
+  addResidents(residents: readonly { id: string; bot: Bot; buysLastCheck: boolean }[], now: number): Result {
+    if (this.kind !== "real") return err("本番ではありません");
+    if (this.phase !== "waiting") return err("試合はすでに始まっています");
+    if (this.players.length + residents.length > this.config.players) return err("席が足りません");
+    for (const r of residents) {
+      if (this.players.some((p) => p.id === r.id)) return err("同じ住人が2回座ろうとしています");
+      const p = newPlayer(r.id);
+      p.bot = r.bot;
+      p.resident = true;
+      p.mind = { kind: "resident", buysLastCheck: r.buysLastCheck, evidence: new Map() };
+      this.players.push(p);
+    }
+    if (this.players.length === this.config.players) this.start(now);
     return ok(undefined);
   }
 
@@ -1090,10 +1113,10 @@ export class Room {
     return this.chatLog;
   }
 
-  /** 席の割り当て（試合が始まってから）。Botの席も含む */
-  seatAssignments(): { playerId: string; seat: number; bot: boolean }[] {
+  /** 席の割り当て（試合が始まってから）。Botの席も含む。resident はBot住人（人生のお金が動く） */
+  seatAssignments(): { playerId: string; seat: number; bot: boolean; resident: boolean }[] {
     if (this.phase === "waiting") return [];
-    return this.players.map((p) => ({ playerId: p.id, seat: p.seat, bot: p.bot !== null }));
+    return this.players.map((p) => ({ playerId: p.id, seat: p.seat, bot: p.bot !== null, resident: p.resident }));
   }
 
   private tutorialView(): { text: string; focus: TutorialFocus[]; seat: number | null } | null {
@@ -1125,7 +1148,7 @@ export class Room {
     const match = this.match;
     if (!match) return null;
     return {
-      seats: this.players.map((p) => ({ playerId: p.id, seat: p.seat, money: match.seats[p.seat]?.money ?? 0, bot: p.bot !== null })),
+      seats: this.players.map((p) => ({ playerId: p.id, seat: p.seat, money: match.seats[p.seat]?.money ?? 0, bot: p.bot !== null, resident: p.resident })),
       draw: match.draw,
       bonusTotalYen: match.bonusTotalYen,
       remainderYen: match.remainderYen,
@@ -1146,5 +1169,5 @@ export class Room {
 }
 
 function newPlayer(id: string): Player {
-  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, lastChecksBought: 0, bot: null, mind: null, botConfirmAt: null, voteRight: true };
+  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, lastChecksBought: 0, bot: null, mind: null, resident: false, botConfirmAt: null, voteRight: true };
 }

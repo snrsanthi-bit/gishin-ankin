@@ -200,6 +200,7 @@ function JoinBar(props: {
               <span className="bar-label">
                 {props.queue?.inviting ? "4人そろいました。ほかの人の返事を待っています" : "対戦相手を探しています"}
               </span>
+              <span className="bar-sub">人がそろわなければ、空いた席に住人が座ります</span>
               <span className="bar-search">
                 <span className="chairs" aria-label={`${props.search?.joined ?? 1}/${props.search?.players ?? 4}人`}>
                   {Array.from({ length: props.search?.players ?? 4 }, (_, i) => (

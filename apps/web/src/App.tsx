@@ -591,7 +591,16 @@ function Seat({
       <div className="seat-name">
         <SeatMark seat={seat.seat} />
         {seat.bot && (
-          <span className="bot-tag" title="Bot（練習試合の相手）">
+          <span
+            className="bot-tag"
+            title={
+              view.kind === "real"
+                ? "住人（自分の人生を持つBot。本番なので、住人のお金も動く）"
+                : view.kind === "tutorial"
+                  ? "Bot（チュートリアルの相手）"
+                  : "Bot（練習試合の相手）"
+            }
+          >
             Bot
           </span>
         )}

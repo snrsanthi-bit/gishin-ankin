@@ -5,6 +5,7 @@
  */
 import {
   StoreConflictError,
+  RESIDENT_PREFIX,
   type Account,
   type ChatHold,
   type ChatRecord,
@@ -43,6 +44,7 @@ type State = {
   reports: Report[];
   priceHistory: { kind: string; price: number; at: Date }[];
   bgm: Map<string, { title: string; data: Uint8Array }>;
+  residentBrains: Map<string, unknown>;
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -66,6 +68,7 @@ function emptyState(): State {
     reports: [],
     priceHistory: [],
     bgm: new Map(),
+    residentBrains: new Map(),
   };
 }
 
@@ -116,6 +119,23 @@ class MemoryTx implements Tx {
   async findAccountByDiscordId(discordId: string): Promise<Account | null> {
     for (const a of this.s.accounts.values()) if (a.discordId === discordId) return copy(a);
     return null;
+  }
+
+  async listResidentAccounts(): Promise<Account[]> {
+    return [...this.s.accounts.values()]
+      .filter((a) => a.discordId.startsWith(RESIDENT_PREFIX))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.discordId.localeCompare(b.discordId))
+      .map(copy);
+  }
+
+  async getResidentBrain(accountId: string): Promise<unknown> {
+    const b = this.s.residentBrains.get(accountId);
+    return b === undefined ? null : copy(b);
+  }
+
+  async putResidentBrain(accountId: string, brain: unknown): Promise<void> {
+    this.needAccount(accountId);
+    this.s.residentBrains.set(accountId, copy(brain));
   }
 
   async updateAccountName(id: string, displayName: string): Promise<void> {

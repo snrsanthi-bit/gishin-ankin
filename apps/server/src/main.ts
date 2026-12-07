@@ -14,6 +14,9 @@
  *   ALLOWED_ORIGINS  WebSocket をつないでよい、別の場所の画面（カンマ区切り）
  *   BOT_LOGIN_SECRET Bot がログインするための合言葉（本番で1人でもデバッグできるように）
  *   STATIC_DIR       ビルドした画面のフォルダ。なければ apps/web/dist があれば使う（本番）
+ *   RESIDENTS        Bot住人の数（既定40。0 なら住人なし）
+ *   RESIDENT_FILL_SEC 待ち始めてから空いた席に住人を座らせるまで（秒。既定10）
+ *   RESIDENT_BG_SEC  住人だけの裏の試合の間隔（秒。既定60）。ログインしている人がいる間だけ回す
  */
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -30,6 +33,7 @@ import { Moderation } from "./life/moderation.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
 import { MemoryStore } from "./store/memory.ts";
+import { DEFAULT_RESIDENT_COUNT, ResidentService } from "./residents.ts";
 import type { Store } from "./store/types.ts";
 
 const env = process.env;
@@ -68,8 +72,15 @@ const moderation = new Moderation(store);
 const voided = await lives.voidUnfinished(new Date());
 if (voided > 0) console.log(`終わっていなかった試合を ${voided} 件、無効にしました（参加費は払い戻し）`);
 
+// Bot住人：アカウントと人生を持ち、本番の空いた席に座る。人がいる間は裏で住人だけの試合もする
+const residentCount = Number(env["RESIDENTS"] ?? DEFAULT_RESIDENT_COUNT);
+const residents = residentCount > 0 ? new ResidentService(store, lives, DEFAULT_ROOM_CONFIG.rules, { count: residentCount }) : null;
+if (residents) await residents.ensure(new Date());
+const roomConfig = { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 };
+
 const hub = new Hub({
-  roomConfig: { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 },
+  roomConfig,
+  ...(residents ? { residents, residentFillMs: Number(env["RESIDENT_FILL_SEC"] ?? 10) * 1000 } : {}),
   life: {
     checkEntry: (accountId) => lives.checkEntry(accountId),
     checkTutorial: (accountId) => lives.checkTutorial(accountId),
@@ -137,6 +148,15 @@ server.on("upgrade", (req, socket, head) => {
 // 締め切りと結果表示の時刻を細かく拾うため、短い間隔で回す
 setInterval(() => hub.tick(Date.now()), 100);
 
+// 住人だけの裏の試合：ログインしている人がいる間だけ（久しぶりに来たら世界がずっと先に進んでいた、を避ける）
+if (residents) {
+  const bgMs = Number(env["RESIDENT_BG_SEC"] ?? 60) * 1000;
+  setInterval(() => {
+    if (hub.onlineCount === 0) return;
+    residents.runBackground(roomConfig, new Date()).catch((error: unknown) => console.error(error));
+  }, bgMs).unref();
+}
+
 // 保存期間を過ぎたチャットと、期限切れのセッションを1時間ごとに消す
 const cleanup = () => {
   archive.cleanup(new Date()).catch((error: unknown) => console.error(error));
@@ -150,5 +170,6 @@ server.listen(port, () => {
     .filter(Boolean)
     .join("・");
   console.log(`保存先：${label}／ログイン：${logins || "なし（設定を確かめてください）"}`);
+  if (residents) console.log(`Bot住人：${residentCount}人（裏の試合は、ログインしている人がいる間だけ）`);
   if (staticDir) console.log(`画面：${staticDir}`);
 });

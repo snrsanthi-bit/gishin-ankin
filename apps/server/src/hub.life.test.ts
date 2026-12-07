@@ -56,6 +56,7 @@ async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) 
     life,
     newMatchId: () => `m${++m}`,
     roomConfig: { ...DEFAULT_ROOM_CONFIG, revealDelayMs: 0 },
+    practice: true,
   });
   const conns = IDS.map((id) => {
     const c = new FakeConn(id);
@@ -270,4 +271,79 @@ test("賞賛・通報：同じ部屋の人間へ、1試合につき相手1人へ
   const target = IDS.find((id) => conns.find((c) => c.id === id)?.last("view")?.view.phase === "playing" && (conns.find((c) => c.id === id)?.last("view")?.view as { you: { seat: number } }).you.seat === other);
   assert.ok(target);
   assert.equal(await store.tx((tx) => tx.countPraisesTo(target)), 1);
+});
+
+test("Bot住人：1人で待っていると、少し待ってから空いた席に住人が座って本番が始まり、住人も参加費を払う。終わると住人は学ぶ", async () => {
+  const { ResidentService } = await import("./residents.ts");
+  const { parseBrain } = await import("@gishin-ankin/rules");
+  const store = new MemoryStore();
+  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules, { startCash: 300, starterItems: ["mirror"], tutorial: false });
+  await store.tx((tx) => tx.createAccount({ id: "a", discordId: "dev:a", displayName: "a", createdAt: new Date(T0) }));
+  await lives.currentLife("a", new Date(T0));
+  let n = 0;
+  const residents = new ResidentService(store, lives, DEFAULT_ROOM_CONFIG.rules, { count: 5, seed: 1, newId: () => `r${++n}` });
+  await residents.ensure(new Date(T0));
+  const hub = new Hub({
+    seed: 1,
+    newMatchId: () => "real1",
+    roomConfig: { ...DEFAULT_ROOM_CONFIG, revealDelayMs: 0, botConfirmMinMs: 100, botConfirmMaxMs: 200, botQuickMs: 0 },
+    residentFillMs: 10_000,
+    residents,
+    life: {
+      checkEntry: (id) => lives.checkEntry(id),
+      startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
+      finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+      startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+      finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
+      saveChat: async () => {},
+    },
+  });
+  const a = new FakeConn("a");
+  hub.attach(a, "a");
+  const at = (msg: object, now: number) => hub.handle(a, JSON.stringify(msg), now);
+  await at({ type: "join" }, T0);
+  hub.tick(T0 + 9_999);
+  await hub.idle();
+  assert.equal(a.last("view")?.view.phase, "waiting", "まだ待つ（その間に人がそろえば人間どうし）");
+  // 練習試合はもうない
+  await at({ type: "practice" }, T0 + 9_999);
+  assert.match(a.last("error")?.message ?? "", /練習試合はなくなりました/);
+  assert.equal(a.last("queue")?.queue.canPractice, false);
+
+  hub.tick(T0 + 10_000);
+  await hub.idle();
+  const v = a.last("view")?.view;
+  assert.ok(v && v.phase === "playing" && v.kind === "real", "住人と本番が始まった");
+  assert.equal(v.seats.filter((s) => s.bot).length, 3, "住人の席は Bot と出る");
+  const residentIds = (await store.tx((tx) => tx.listResidentAccounts())).map((r) => r.id);
+  const inMatch = [];
+  for (const id of residentIds) if ((await lives.currentView(id, new Date(T0))).inMatch) inMatch.push(id);
+  assert.equal(inMatch.length, 3, "住人3人が参加費を払って入った");
+  assert.equal((await lives.currentView("a", new Date(T0))).cash, 200);
+
+  // 人間はいつも全額。最後まで進める
+  let t = T0 + 10_000;
+  while (a.last("view")?.view.phase === "playing" && t < T0 + 3_600_000) {
+    const cur = a.last("view")?.view;
+    if (cur && cur.phase === "playing" && cur.stage === "accepting" && cur.you.input === null) {
+      await at({ type: "input", amount: cur.you.money }, t);
+      await at({ type: "confirm", confirmed: true }, t);
+    }
+    if (cur && cur.phase === "playing" && cur.vote.open && cur.vote.myBallot === null) {
+      const other = cur.seats.find((s) => s.seat !== cur.you.seat && !s.hanged);
+      if (other) await at({ type: "vote", seat: other.seat }, t);
+    }
+    t += 100;
+    hub.tick(t);
+  }
+  await hub.idle();
+  assert.equal(a.last("view")?.view.phase, "finished");
+  assert.ok(a.last("settlement"), "人間には試合後の処理の結果が届く");
+  for (const id of inMatch) {
+    const view = await lives.currentView(id, new Date(t));
+    assert.equal(view.inMatch, false);
+    assert.equal(view.matchesPlayed, 1);
+    assert.equal(parseBrain(await store.tx((tx) => tx.getResidentBrain(id)))?.matches, 1, "住人は牌譜を振り返った");
+  }
+  assert.equal(residents.busyCount, 0);
 });
