@@ -41,7 +41,7 @@ test("住人の動き：抜けどきのゲームからは0円。吊られたら�
   const late8 = { ...brain, late: LATE_OPTIONS.map((o) => (o === 8 ? 1000 : 0)), patience: PATIENCE_OPTIONS.map((o) => (o === 99 ? 1000 : 0)) };
   const p = residentPlay(late8, wealth, rng);
   assert.equal(p.late, 8);
-  const base = { gamesPerMatch: 10, drawStreak: 5, money: 100, streak: 0, isTop: false, streakBroken: false, myLastAllIn: true, lastKind: "allIn" as const, hanged: false };
+  const base = { gamesPerMatch: 10, drawStreak: 5, money: 100, streak: 0, isTop: false, streakBroken: false, myLastAllIn: true, lastKind: "allIn" as const, hanged: false, othersHanged: 0 };
   assert.equal(p.bot.decide({ ...base, game: 6 }), 100);
   assert.equal(p.bot.decide({ ...base, game: 7 }), 0, "8ゲーム目から0円");
   assert.equal(p.bot.decide({ ...base, game: 8, hanged: true }), 100, "吊られていたら出す");
@@ -51,6 +51,19 @@ test("住人の動き：抜けどきのゲームからは0円。吊られたら�
   assert.equal(q.bot.decide({ ...base, game: 1 }), 100);
   assert.equal(q.bot.decide({ ...base, game: 2, streakBroken: true, lastKind: "normal" }), 0);
   assert.equal(q.bot.decide({ ...base, game: 3, streakBroken: false, lastKind: "allIn" }), 0, "見限ったら戻らない");
+});
+
+test("吊ったら立て直す：見限ったあとでも、ほかの席が吊られたら、もう一度出す", () => {
+  const rng = createRng(4);
+  const brain = { ...newBrain(rng, null), greed: 0, forgive: 0, moodVol: 0, biasGreed: 0, biasForgive: 0 };
+  const give = { ...brain, patience: PATIENCE_OPTIONS.map((o) => (o === 1 ? 1000 : 0)), late: LATE_OPTIONS.map((o) => (o === 99 ? 1000 : 0)) };
+  const p = residentPlay(give, wealth, rng);
+  const base = { gamesPerMatch: 10, drawStreak: 5, money: 100, streak: 0, isTop: false, myLastAllIn: true, hanged: false, othersHanged: 0 };
+  assert.equal(p.bot.decide({ ...base, game: 1, streakBroken: true, lastKind: "normal" }), 0, "崩れたので見限る");
+  assert.equal(p.bot.decide({ ...base, game: 2, streakBroken: true, lastKind: "normal" }), 0);
+  assert.equal(p.bot.decide({ ...base, game: 3, streakBroken: true, lastKind: "normal", othersHanged: 1 }), 100, "怪しい席が吊られたので立て直す");
+  assert.equal(p.bot.decide({ ...base, game: 4, streakBroken: false, lastKind: "allIn", othersHanged: 1 }), 100);
+  assert.equal(p.bot.decide({ ...base, game: 5, streakBroken: true, lastKind: "normal", othersHanged: 1 }), 0, "また崩れたら見限る");
 });
 
 test("振り返り：実際に選んだ手で計算し直すと、実際の損得と同じになる", () => {

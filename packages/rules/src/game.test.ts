@@ -60,12 +60,22 @@ test("プールは、次に出資した人へ出資比率で、自分の出資�
   assert.equal(r2.state.poolYen, 0);
 });
 
-test("吊られた席が0円：出資した人が過半数なら、取り分は半分", () => {
-  const s = hangSeat(newMatch(cfg), 3);
-  const { state } = resolveGame(cfg, s, [100, 100, 100, 0]);
+test("吊られた席が0円：出資した人が過半数なら、取り分は freeRiderShareBp 倍（半分にした場合）", () => {
+  const half = { ...cfg, freeRiderShareBp: 5000 };
+  const s = hangSeat(newMatch(half), 3);
+  const { state } = resolveGame(half, s, [100, 100, 100, 0]);
   // 重み 1:1:1:0.5 で300万を分ける。出資者：300÷3.5 ＝ 85.7 ＋ 5 → 90、吊られた0円の人：100 ＋ 42.8 → 142
   assert.deepEqual(state.seats.map((x) => x.money), [90, 90, 90, 142]);
   assert.equal(state.seats[3]?.hanged, true, "吊られた印は残る");
+});
+
+test("吊られた席が0円：今の設定（0）では、出資した人が過半数でも取り分なし。出資すれば今までどおり", () => {
+  const s = hangSeat(newMatch(DEFAULT_CONFIG), 3);
+  const zero = resolveGame(DEFAULT_CONFIG, s, [100, 100, 100, 0]).state;
+  // 重み 1:1:1:0 で300万を分ける：出資者 100 ＋ ボーナス5 → 105、吊られた0円の人は 100 のまま
+  assert.deepEqual(zero.seats.map((x) => x.money), [105, 105, 105, 100]);
+  const paid = resolveGame(DEFAULT_CONFIG, s, [100, 100, 100, 100]).state;
+  assert.deepEqual(paid.seats.map((x) => x.money), [120, 120, 120, 120]);
 });
 
 test("吊られた席が0円：出資した人が半数以下なら、取り分なし（ほかの0円の人は普通にもらう）", () => {

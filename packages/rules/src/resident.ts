@@ -23,13 +23,19 @@ export const PATIENCE_OPTIONS = [1, 2, 3, 99] as const;
 /**
  * 頭の形の番号。性格の引き方を変えたときにも上げる（古い番号の頭は読まず、今の人生のまま性格を引き直す）。
  * 2：欲の上限を 0.4 → 1.0 に（2026-12-08。Drawが多すぎたため）
+ * 3：欲の上限を 1.0 → 0.6 に、吊ったら立て直すように（2026-12-08。1.0 だと協力する人間が0円の人間より損をした）
  */
-export const BRAIN_VERSION = 2;
+export const BRAIN_VERSION = 3;
 
 export type ResidentBrain = {
   v: typeof BRAIN_VERSION;
   /** この頭を持っている人生。人生が変わったら生まれ直す */
   lifeId: string | null;
+  /**
+   * 許す住人か（生まれつき）。見限りを覚えず、連続が崩れても許しやすさの確率で出し続ける。
+   * 学ぶ住人はほぼ全員が「崩れたら1回で見限る」を覚えるので、許す住人がいないと、崩れたあとに協力が戻る卓がなくなる
+   */
+  forgiver?: boolean;
   /** 生まれつきの性格（0〜1） */
   greed: number;
   forgive: number;
@@ -52,7 +58,7 @@ export type ResidentOptions = {
   learningRate: number;
   /**
    * 生まれつきの欲の上限。0.4 だと本番のDrawが5割を超えた（人間が全額を出し続けると2試合に1回）。
-   * 1.0 で約3割（決定事項4章「Drawはなかなか起きない」）。お金のふくらみも半分ほどになる
+   * 1.0 だとDrawは約3割になるが、いつも全額の人間がいつも0円の人間より損をする（協力が報われない）。間をとって 0.6
    */
   greedMax: number;
   /** 気分の振れの上限 */
@@ -61,15 +67,24 @@ export type ResidentOptions = {
   biasSd: number;
   /** 学ぶたびの揺らぎ（みんなが同じところに落ち着かないように） */
   noise: number;
+  /** 許す住人として生まれる割合 */
+  forgiverRate: number;
+  /** 吊ったら立て直す：ほかの席が吊られたら、見限りを解いてもう一度出し始める（罰のあとの仲直り） */
+  reconcile: boolean;
+  /** 見限りを学ばず、許しやすさで決める（許さない住人は1回、許しやすい住人ほど長く付き合う） */
+  patienceByForgive: boolean;
 };
 
 export const DEFAULT_RESIDENT_OPTIONS: ResidentOptions = {
   temperature: 8,
   learningRate: 0.05,
-  greedMax: 1.0,
+  greedMax: 0.6,
   moodMax: 0.6,
   biasSd: 0.2,
   noise: 0.5,
+  forgiverRate: 0,
+  reconcile: true,
+  patienceByForgive: false,
 };
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -83,6 +98,7 @@ export function newBrain(rng: Rng, lifeId: string | null, options: ResidentOptio
   return {
     v: BRAIN_VERSION,
     lifeId,
+    forgiver: rng() < options.forgiverRate,
     greed: options.greedMax * rng(),
     forgive: rng(),
     suspicion: rng(),
@@ -139,7 +155,15 @@ export type ResidentPlay = {
 /** 1試合分の住人を作る。抜けどき・見限りを選び、その日の気分を決める */
 export function residentPlay(brain: ResidentBrain, wealth: Wealth, rng: Rng, options: ResidentOptions = DEFAULT_RESIDENT_OPTIONS): ResidentPlay {
   const late = LATE_OPTIONS[pick(brain.late, options.temperature, rng)] ?? 99;
-  const patience = PATIENCE_OPTIONS[pick(brain.patience, options.temperature, rng)] ?? 99;
+  const patience = brain.forgiver
+    ? 99
+    : options.patienceByForgive
+      ? brain.forgive < 1 / 3
+        ? 1
+        : brain.forgive < 2 / 3
+          ? 2
+          : 3
+      : (PATIENCE_OPTIONS[pick(brain.patience, options.temperature, rng)] ?? 99);
   // 借金があると欲が出る（守りに入って抜け駆けしやすい）
   const pressure = wealth.debt > 0 ? 0.1 : wealth.cash < wealth.nextFee ? 0.05 : 0;
   const greed = clamp(brain.greed + brain.biasGreed + pressure + brain.moodVol * gauss(rng), 0, 1);
@@ -149,9 +173,18 @@ export function residentPlay(brain: ResidentBrain, wealth: Wealth, rng: Rng, opt
 
   let brokenRun = 0;
   let gaveUp = false;
+  let othersHanged = 0;
   const bot: Bot = {
     label: "住人",
     decide: (v: BotView) => {
+      // 吊ったら立て直す：怪しい席が罰を受けたので、見限りを解いてもう一度出す
+      if (options.reconcile && v.othersHanged > othersHanged) {
+        gaveUp = false;
+        brokenRun = 0;
+        othersHanged = v.othersHanged;
+        if (v.game + 1 < late) return v.money;
+      }
+      othersHanged = v.othersHanged;
       if (v.streakBroken) brokenRun++;
       else if (v.lastKind !== null) brokenRun = 0;
       if (v.hanged) return rng() < 0.97 ? v.money : 0; // 疑いを晴らすには出すしかない
