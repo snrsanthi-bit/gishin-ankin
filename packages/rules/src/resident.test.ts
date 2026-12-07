@@ -29,7 +29,7 @@ test("生まれた頭は保存して読み戻せる。形がおかしければ�
   assert.deepEqual(parseBrain(JSON.parse(JSON.stringify(b))), b);
   assert.equal(parseBrain(null), null);
   assert.equal(parseBrain({ ...b, late: [1, 2] }), null);
-  assert.equal(parseBrain({ ...b, v: 2 }), null);
+  assert.equal(parseBrain({ ...b, v: 1 }), null, "古い形の頭は読まない（性格を引き直す）");
   assert.equal(b.late.length, LATE_OPTIONS.length);
   assert.equal(b.patience.length, PATIENCE_OPTIONS.length);
 });
