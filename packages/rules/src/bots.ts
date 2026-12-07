@@ -29,6 +29,8 @@ export type BotView = {
    * 人間も、自分の分配・ボーナス・罰の額から読み取れる
    */
   lastKind: GameKind | null;
+  /** 自分が投票で吊られているか（自分の席の印で見える） */
+  hanged: boolean;
 };
 
 export type Bot = {
@@ -114,6 +116,7 @@ export function botViewOf(config: RulesConfig, state: MatchState, seat: number, 
     isTop: money >= Math.max(...active),
     streakBroken: last !== null && last.streakAfter === 0,
     lastKind: last?.kind ?? null,
+    hanged: state.seats[seat]?.hanged ?? false,
     myLastAllIn: (() => {
       const me = last?.seats[seat];
       return !!me && me.moneyBefore >= 1 && me.contribution === me.moneyBefore;

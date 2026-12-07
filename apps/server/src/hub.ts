@@ -7,13 +7,15 @@
  * - 状態が変わったら、その部屋の全員に、それぞれの見え方で画面情報を送る
  * - 人生のお金（life）があれば、入室前に入れるか確かめ、試合の開始・終了でお金を動かす。
  *   お金の処理（DB）は非同期で、試合の進行（部屋）は止めない。life がなければ今までどおりお金は動かない
- * - 待っている間は、いつでも練習試合で遊べる。練習試合では空いた席にBotが座り、お金は動かない
- *   （設計_epic-practice 3章）。練習中も本番の待ち行列には並んだまま
+ * - 待っている人が4人にそろわなければ、少し待ってから、空いた席にBot住人（residents.ts）を座らせて本番を始める。
+ *   住人も参加費を払い、人生のお金が動く（決定事項9章、2026-12-08）
+ * - 練習試合（空いた席にBot、お金は動かない）は、2026-12-08 に住人へ置き換えた。practice オプションを付けたときだけ使える
  */
 import { randomUUID } from "node:crypto";
 import type { ChatToSave } from "./life/archive.ts";
 import type { SeatPlayer, SettlementView } from "./life/types.ts";
 import { DEFAULT_ROOM_CONFIG, Room, type MatchSummary, type RoomConfig } from "./room.ts";
+import type { ResidentSeat } from "./residents.ts";
 import { TUTORIAL_THINK_MS, tutorialRules } from "./tutorial.ts";
 import { parseClientMessage, type QueueView, type ServerMessage } from "./protocol.ts";
 
@@ -37,6 +39,16 @@ export interface LifeGate {
   finishPractice(matchId: string, summary: MatchSummary, now: Date): Promise<void>;
 }
 
+/** Bot住人とのつなぎ目（ResidentService を、この形で渡す） */
+export interface ResidentGate {
+  /** 座る住人を n 人まで選ぶ（足りなければ選べた分だけ） */
+  pick(n: number, now: Date): Promise<ResidentSeat[]>;
+  /** 選んだが座らなかった住人を戻す */
+  release(ids: readonly string[]): void;
+  /** 試合のあと（人生のお金の処理が済んでから）：住人が学び、ロビーで売り買いする */
+  afterMatch(summary: MatchSummary, now: Date): Promise<void>;
+}
+
 export type HubOptions = {
   roomConfig?: RoomConfig;
   /** 部屋ごとの乱数の種。テストで固定するときに使う */
@@ -47,6 +59,12 @@ export type HubOptions = {
   practiceNextMs?: number;
   /** 本番の誘いの返事を待つ時間（設計_epic-practice の INVITE_SEC） */
   inviteMs?: number;
+  /** Bot住人。あれば、4人そろわないときに空いた席に住人を座らせる */
+  residents?: ResidentGate;
+  /** 待ち始めてから、住人で埋めるまでの時間（その間に人間がそろえば、人間どうしで始める） */
+  residentFillMs?: number;
+  /** 練習試合を使えるようにする（2026-12-08 から既定では使わない） */
+  practice?: boolean;
 };
 
 /** 4人そろったときの本番の誘い。返事が要るのは、誘った時点で練習中だった人だけ */
@@ -84,6 +102,11 @@ export class Hub {
   /** 試合後の処理の途中の人。終わるまで次の試合に入れない */
   private readonly finishing = new Map<string, Promise<void>>();
   private readonly tasks = new Set<Promise<void>>();
+  private readonly residents: ResidentGate | null;
+  private readonly residentFillMs: number;
+  private readonly practiceEnabled: boolean;
+  /** 住人を選んでいる最中か（同時に2回選ばない） */
+  private filling = false;
 
   constructor(options: HubOptions = {}) {
     this.roomConfig = options.roomConfig ?? DEFAULT_ROOM_CONFIG;
@@ -92,6 +115,14 @@ export class Hub {
     this.newMatchId = options.newMatchId ?? randomUUID;
     this.practiceNextMs = options.practiceNextMs ?? 10_000;
     this.inviteMs = options.inviteMs ?? 20_000;
+    this.residents = options.residents ?? null;
+    this.residentFillMs = options.residentFillMs ?? 10_000;
+    this.practiceEnabled = options.practice ?? false;
+  }
+
+  /** ログインしてつないでいる人の数（Bot住人の裏の試合は、誰かがいる間だけ回す） */
+  get onlineCount(): number {
+    return this.connsOf.size;
   }
 
   /** お金の処理（非同期）がすべて終わるまで待つ（テスト用） */
@@ -142,6 +173,7 @@ export class Hub {
       case "join":
         return this.requestJoin(conn, id, now);
       case "practice":
+        if (!this.practiceEnabled) return send(conn, { type: "error", message: "練習試合はなくなりました。試合を探すと、空いた席には住人が座ります" });
         return this.startPracticing(conn, id, now);
       case "tutorial":
         return this.startTutorial(conn, id, now);
@@ -280,6 +312,7 @@ export class Hub {
       const nextAt = this.practiceNextAt.get(room);
       if (room.phase === "finished" && nextAt !== undefined && now >= nextAt) this.restartPractice(room, now);
     }
+    this.maybeFillWithResidents(now);
     // 返事の締め切りを過ぎた誘い：返事をしていない人は断ったものとする
     for (const invite of [...this.invites]) {
       if (now < invite.deadline) continue;
@@ -388,8 +421,8 @@ export class Hub {
     for (const id of invite.members) this.sendQueueState(id, now);
   }
 
-  /** 本番の部屋を作って始める（練習中の人は練習を抜ける） */
-  private startReal(members: string[], now: number): void {
+  /** 本番の部屋を作って始める（練習中の人は練習を抜ける）。residents があれば、空いた席に座らせる */
+  private startReal(members: string[], now: number, residents: readonly ResidentSeat[] = []): void {
     this.queue = this.queue.filter((q) => !members.includes(q.id));
     const room = this.createRoom();
     for (const id of members) {
@@ -399,10 +432,46 @@ export class Hub {
       room.join(id, now);
       this.roomOf.set(id, room);
     }
+    if (residents.length > 0) {
+      const r = room.addResidents(residents, now);
+      if (!r.ok) console.error(r.error);
+    }
     this.broadcast(room, now);
     this.afterChange(room, now);
     this.sendToRoom(room, { type: "chatHistory", messages: room.chatHistory() });
     for (const id of members) this.sendQueueState(id, now);
+  }
+
+  /**
+   * 待ち行列の先頭の人が residentFillMs 待っても4人そろわなければ、並んでいる人（4人未満）と住人で本番を始める。
+   * 住人を選ぶのはDBを読むので非同期。選んでいる間に人がそろったり抜けたりしたら、選び直す
+   */
+  private maybeFillWithResidents(now: number): void {
+    const gate = this.residents;
+    if (!gate || this.filling) return;
+    const head = this.queue.find((q) => !this.inviteOf(q.id) && !this.roomOf.has(q.id));
+    if (!head || now - head.since < this.residentFillMs) return;
+    const n = this.roomConfig.players;
+    const members = this.queue.filter((q) => !this.inviteOf(q.id) && !this.roomOf.has(q.id)).slice(0, n).map((q) => q.id);
+    if (members.length >= n) return; // 人間でそろう（matchQueue が始める）
+    this.filling = true;
+    const p = gate.pick(n - members.length, new Date(now)).then(
+      (seats) => {
+        this.filling = false;
+        const at = Date.now();
+        const still = members.every((id) => this.isQueued(id) && !this.roomOf.has(id) && !this.inviteOf(id) && this.connsOf.has(id));
+        if (!still || seats.length !== n - members.length) {
+          gate.release(seats.map((s) => s.id));
+          return;
+        }
+        this.startReal(members, at, seats);
+      },
+      (error: unknown) => {
+        this.filling = false;
+        console.error(error);
+      },
+    );
+    this.track(p);
   }
 
   /** 練習試合で遊ぶ：Botの席がある練習試合に途中参加する（人間が多いほうへ）。なければ新しく作る */
@@ -489,7 +558,7 @@ export class Hub {
       queued: q !== undefined,
       since: q?.since ?? null,
       practicing,
-      canPractice: q !== undefined && !practicing && !inviting,
+      canPractice: this.practiceEnabled && q !== undefined && !practicing && !inviting,
       inviting,
     };
     for (const c of this.connsOf.get(id) ?? []) send(c, { type: "queue", queue });
@@ -634,16 +703,17 @@ export class Hub {
 
   /** 試合の開始：参加費を払う。払えなければ（入る前の確認のあとで状態が変わったなど）試合を取りやめる */
   private async startLife(life: LifeGate, room: Room, now: number): Promise<boolean> {
-    // チュートリアルのBotの席は、人生のお金と関係ない
+    // チュートリアルのBotの席は、人生のお金と関係ない。Bot住人は人間と同じく参加費を払う
     const players = room
       .seatAssignments()
-      .filter((a) => !a.bot)
+      .filter((a) => !a.bot || a.resident)
       .map((a) => ({ seat: a.seat, accountId: a.playerId }));
     try {
       await life.startMatch(this.matchId(room), room.kind === "tutorial" ? "tutorial" : "real", players, new Date(now));
       return true;
     } catch (error) {
       console.error(error);
+      this.releaseResidents(room);
       this.abort(room, "試合を始められませんでした。もう一度試合を探してください");
       return false;
     }
@@ -660,10 +730,18 @@ export class Hub {
         if (this.roomOf.get(accountId) !== room) continue;
         for (const conn of this.connsOf.get(accountId) ?? []) send(conn, { type: "settlement", settlement });
       }
+      if (this.residents && summary.seats.some((s) => s.resident)) await this.residents.afterMatch(summary, new Date(now));
     } catch (error) {
       // 試合は進行中のまま残る。次にサーバーを起動したときに無効になり、入場前の状態に戻る
       console.error(error);
+      this.releaseResidents(room);
     }
+  }
+
+  /** 部屋に座っていた住人を戻す（試合を始められなかったとき） */
+  private releaseResidents(room: Room): void {
+    const ids = room.seatAssignments().filter((a) => a.resident).map((a) => a.playerId);
+    if (ids.length > 0) this.residents?.release(ids);
   }
 
   /** 試合を取りやめる：部屋を消し、参加者をタイトルへ戻す */

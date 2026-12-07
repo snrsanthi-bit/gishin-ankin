@@ -75,7 +75,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE bgm_tracks, ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE resident_brains, bgm_tracks, ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -294,6 +294,24 @@ class PostgresTx implements Tx {
   async findAccountByDiscordId(discordId: string): Promise<Account | null> {
     const r = await this.one<AccountRow>("SELECT * FROM accounts WHERE discord_id = $1", [discordId]);
     return r && toAccount(r);
+  }
+
+  async listResidentAccounts(): Promise<Account[]> {
+    const r = await this.query<AccountRow>("SELECT * FROM accounts WHERE discord_id LIKE 'resident:%' ORDER BY created_at, discord_id");
+    return r.rows.map(toAccount);
+  }
+
+  async getResidentBrain(accountId: string): Promise<unknown> {
+    const r = await this.one<{ brain: unknown }>("SELECT brain FROM resident_brains WHERE account_id = $1", [accountId]);
+    return r ? r.brain : null;
+  }
+
+  async putResidentBrain(accountId: string, brain: unknown, at: Date): Promise<void> {
+    await this.query(
+      `INSERT INTO resident_brains (account_id, brain, updated_at) VALUES ($1, $2, $3)
+       ON CONFLICT (account_id) DO UPDATE SET brain = $2, updated_at = $3`,
+      [accountId, JSON.stringify(brain), at],
+    );
   }
 
   async updateAccountName(id: string, displayName: string): Promise<void> {

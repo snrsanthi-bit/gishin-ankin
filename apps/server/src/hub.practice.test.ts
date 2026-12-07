@@ -34,7 +34,7 @@ function setupConn(hub: Hub, id: string): FakeConn {
 }
 
 function setup() {
-  const hub = new Hub({ seed: 1, roomConfig: CFG, practiceNextMs: NEXT });
+  const hub = new Hub({ seed: 1, roomConfig: CFG, practiceNextMs: NEXT, practice: true });
   const conn = (id: string) => {
     const c = new FakeConn(id);
     hub.attach(c, id);

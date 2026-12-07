@@ -328,6 +328,24 @@ export class LifeService {
     });
   }
 
+  /**
+   * Bot住人の新しい人生を始める。チュートリアルの代わりに、チュートリアルを終えた人と同じくらいの所持金と鏡を持って生まれる。
+   * 生存中の人生があれば、それを返す
+   */
+  async startResidentLife(accountId: string, cash: number, now: Date): Promise<Life> {
+    return this.store.tx(async (tx) => {
+      const alive = await tx.findAliveLife(accountId);
+      if (alive) return alive;
+      const life = await this.createLife(tx, accountId, now);
+      const after: Life = { ...life, cash };
+      await tx.updateLife(after);
+      if (!(await tx.listLifeItems(life.id)).some((i) => i.item === "mirror")) {
+        await tx.addLifeItem({ lifeId: life.id, item: "mirror", price: 0, boughtAt: now });
+      }
+      return after;
+    });
+  }
+
   private async createLife(tx: Tx, accountId: string, now: Date): Promise<Life> {
     const life: Life = {
       id: this.newId(),

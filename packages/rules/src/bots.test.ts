@@ -57,7 +57,7 @@ test("同じseedなら同じ試合になる", async () => {
 
 test("読み合いBot：協力が続く間は全額、崩れたら3回に1回くらいしか出さない", () => {
   const bot = createBot("reader", createRng(3));
-  const base = { game: 1, gamesPerMatch: 10, drawStreak: 5, money: 100, streak: 0, isTop: false, streakBroken: true, myLastAllIn: true };
+  const base = { game: 1, gamesPerMatch: 10, drawStreak: 5, money: 100, streak: 0, isTop: false, streakBroken: true, myLastAllIn: true, hanged: false };
   let allInWhenCooperating = 0;
   let contributedAfterBreak = 0;
   const N = 3000;

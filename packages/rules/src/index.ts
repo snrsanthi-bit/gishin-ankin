@@ -5,3 +5,4 @@ export * from "./random.ts";
 export * from "./bots.ts";
 export * from "./match.ts";
 export * from "./market.ts";
+export * from "./resident.ts";

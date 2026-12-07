@@ -107,6 +107,19 @@ export function storeContract(name: string, factory: StoreFactory): void {
         await store.tx((tx) => tx.updateAccountName("acc-1", "新しい名前"));
         const a = await store.tx((tx) => tx.getAccount("acc-1"));
         assert.equal(a?.displayName, "新しい名前");
+      })
+      test("Bot住人のアカウントだけを作った順に並べ、頭を保存して読み戻せる", async () => {
+        await store.tx(async (tx) => {
+          await tx.createAccount(account(1));
+          await tx.createAccount({ ...account(3), discordId: "resident:2", createdAt: at(2) });
+          await tx.createAccount({ ...account(2), discordId: "resident:1", createdAt: at(1) });
+        });
+        const residents = await store.tx((tx) => tx.listResidentAccounts());
+        assert.deepEqual(residents.map((r) => r.discordId), ["resident:1", "resident:2"]);
+        assert.equal(await store.tx((tx) => tx.getResidentBrain("acc-2")), null);
+        await store.tx((tx) => tx.putResidentBrain("acc-2", { v: 1, late: [1, 2] }, at(3)));
+        await store.tx((tx) => tx.putResidentBrain("acc-2", { v: 1, late: [3, 4] }, at(4)));
+        assert.deepEqual(await store.tx((tx) => tx.getResidentBrain("acc-2")), { v: 1, late: [3, 4] });
       });
     });
 

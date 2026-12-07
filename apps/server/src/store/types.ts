@@ -7,6 +7,9 @@
  */
 import type { GameResult, LifeMoney } from "@gishin-ankin/rules";
 
+/** Bot住人のアカウントの discord_id の頭（Discord の id とは重ならない） */
+export const RESIDENT_PREFIX = "resident:";
+
 export type Account = {
   id: string;
   discordId: string;
@@ -182,6 +185,12 @@ export interface Tx {
   getAccount(id: string): Promise<Account | null>;
   findAccountByDiscordId(discordId: string): Promise<Account | null>;
   updateAccountName(id: string, displayName: string): Promise<void>;
+  /** Bot住人のアカウント（discord_id が 'resident:' で始まる）。作った順 */
+  listResidentAccounts(): Promise<Account[]>;
+
+  // Bot住人の頭（形は rules の ResidentBrain。ストアは中身を見ない）
+  getResidentBrain(accountId: string): Promise<unknown>;
+  putResidentBrain(accountId: string, brain: unknown, at: Date): Promise<void>;
 
   // ログイン状態
   createSession(session: Session): Promise<void>;
