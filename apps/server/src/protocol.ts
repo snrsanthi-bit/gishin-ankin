@@ -10,6 +10,7 @@ export type { RoomView, SeatView, LastGameView, FinishedView, RoomKind, VoteView
 export type { ChatMessage } from "./chat.ts";
 export type { LifeView, SettlementView, ProfileView, RecordSummaryView, RecordDetailView, TrajectoryView } from "./life/types.ts";
 export type { ItemId } from "./life/items.ts";
+export type { TutorialFocus } from "./tutorial.ts";
 
 /** 受け付ける生の文字数の上限（整形・文字数チェックの前に、極端に長いものを弾く） */
 export const MAX_RAW_CHAT_LENGTH = 2000;

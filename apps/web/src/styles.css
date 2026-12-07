@@ -1880,3 +1880,26 @@ button.link:hover {
 .seat-actions .fold .hint {
   font-size: 0.75rem;
 }
+
+/* チュートリアル：案内が指している場所を光らせる（次にする操作と、案内が触れている場所） */
+.tut-focus {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+  animation: tut-pulse 1.6s ease-in-out infinite;
+}
+@keyframes tut-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tut-focus {
+    animation: none;
+  }
+}

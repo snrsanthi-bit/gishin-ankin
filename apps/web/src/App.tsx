@@ -10,7 +10,7 @@ import { Help, type HelpTab } from "./Help.tsx";
 import { Menu } from "./Menu.tsx";
 import { useBgmScene } from "./useBgm.ts";
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatView, SettlementView } from "@gishin-ankin/server/protocol";
+import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatView, SettlementView, TutorialFocus } from "@gishin-ankin/server/protocol";
 import { useGame, type Invite, type MoneyCheck, type Status } from "./useGame.ts";
 import { useAuth, type AuthOptions } from "./useAuth.ts";
 import { LifeEnded, Lobby, SettlementPanel } from "./Lobby.tsx";
@@ -317,7 +317,7 @@ function Table(props: {
 
       <section className="area-center">
         <div className="center-head">
-          <Lamps streak={view.streak} drawStreak={view.drawStreak} draw={view.finished?.draw ?? false} />
+          <Lamps streak={view.streak} drawStreak={view.drawStreak} draw={view.finished?.draw ?? false} focus={tutFocus(view, "lamps")} />
           {view.poolYen > 0 && view.phase === "playing" && (
             <span className="pool" title="誰も出資しなかったゲームの罰がたまったもの。次に出資した人へ、出資額まで配られます">
               プール {man(view.poolYen)}
@@ -328,7 +328,7 @@ function Table(props: {
           )}
           {view.phase === "playing" && view.stage === "revealing" && <Tallying />}
         </div>
-        <Chat messages={props.chat} mySeat={view.you.seat} onSend={props.sendChat} />
+        <Chat messages={props.chat} mySeat={view.you.seat} onSend={props.sendChat} focus={tutFocus(view, "chat")} />
         <VoteBar view={view} send={send} now={now} />
         {view.tutorial && (
           <p className="tutorial-guide" role="status">
@@ -388,12 +388,23 @@ function Reactions({ seat, reacted, send }: { seat: number; reacted: string[]; s
 const HANGED_RULE =
   "投票で吊られた席。0円のとき、出資した人が半分以下なら分配を受け取れず、過半数なら分配が半分になる。出資したときは普通どおり";
 
-function HangedTag() {
+function HangedTag({ focus = "" }: { focus?: string }) {
   return (
-    <span className="hanged-tag" title={HANGED_RULE}>
+    <span className={`hanged-tag${focus}`} title={HANGED_RULE}>
       吊
     </span>
   );
+}
+
+/**
+ * チュートリアルで、案内が指している場所なら " tut-focus"（光らせる）。それ以外は ""。
+ * seat を渡したときは、その席を指しているときだけ（席の🔍・「吊る」）
+ */
+function tutFocus(view: MatchView, key: TutorialFocus, seat?: number): string {
+  const t = view.tutorial;
+  if (!t || !t.focus.includes(key)) return "";
+  if (seat !== undefined && t.seat !== seat) return "";
+  return " tut-focus";
 }
 
 /**
@@ -417,7 +428,7 @@ function VoteBar({ view, send, now }: { view: MatchView; send: Send; now: number
   if (view.stage === "revealing") return result ? <div className="vote-bar">{result}</div> : null;
   if (v.open) {
     return (
-      <div className={`vote-bar open ${v.myBallot === null ? "alert" : ""}`} title="2票以上集まった席が吊られる（同数なら誰も吊られない）。投票の間は票を変えられる。投票の間は出資できない">
+      <div className={`vote-bar open ${v.myBallot === null ? "alert" : ""}${tutFocus(view, "voteBar")}`} title="2票以上集まった席が吊られる（同数なら誰も吊られない）。投票の間は票を変えられる。投票の間は出資できない">
         🗳 投票中：吊る席を選んでください{v.myBallot !== null && <>（<SeatMark seat={v.myBallot} /> に投票済み）</>}
       </div>
     );
@@ -487,9 +498,9 @@ function GameMarks({ outcomes, total, current, finished }: { outcomes: boolean[]
 }
 
 /** 連続回数：5つのランプ */
-function Lamps({ streak, drawStreak, draw }: { streak: number; drawStreak: number; draw: boolean }) {
+function Lamps({ streak, drawStreak, draw, focus = "" }: { streak: number; drawStreak: number; draw: boolean; focus?: string }) {
   return (
-    <div className={draw ? "lamps draw" : "lamps"} title={`全員が全額出資した連続回数（${drawStreak}回でDraw）`}>
+    <div className={`${draw ? "lamps draw" : "lamps"}${focus}`} title={`全員が全額出資した連続回数（${drawStreak}回でDraw）`}>
       {Array.from({ length: drawStreak }, (_, i) => (
         <span key={i} className={i < streak || draw ? "lamp on" : "lamp"} />
       ))}
@@ -597,7 +608,7 @@ function Seat({
       )}
       {canVote && (
         <button
-          className={`small vote-btn ${voted ? "on" : ""}`}
+          className={`small vote-btn ${voted ? "on" : ""}${tutFocus(view, "vote", seat.seat)}`}
           onClick={() => send({ type: "vote", seat: seat.seat })}
           title="この席を吊る票を入れる（投票の間は変えられる）"
         >
@@ -607,12 +618,12 @@ function Seat({
       <div className="seat-actions">
         {(canMoney || canLast) && (
           <details className="fold">
-            <summary className="icon-btn" title="確認する" aria-label="確認する">
+            <summary className={`icon-btn${tutFocus(view, "check", seat.seat)}`} title="確認する" aria-label="確認する">
               🔍
             </summary>
             {canMoney && (
               <button
-                className="small"
+                className={`small${tutFocus(view, "check", seat.seat)}`}
                 onClick={() => send({ type: "checkMoney", seat: seat.seat })}
                 title="この席の、このゲーム開始時の所持金を見る（無料）"
               >
@@ -638,7 +649,7 @@ function Seat({
   );
 }
 
-function Chat({ messages, mySeat, onSend }: { messages: ChatMessage[]; mySeat: number; onSend: (t: string) => void }) {
+function Chat({ messages, mySeat, onSend, focus = "" }: { messages: ChatMessage[]; mySeat: number; onSend: (t: string) => void; focus?: string }) {
   const [text, setText] = useState("");
   const [unread, setUnread] = useState(false);
   const listRef = useRef<HTMLOListElement | null>(null);
@@ -705,7 +716,7 @@ function Chat({ messages, mySeat, onSend }: { messages: ChatMessage[]; mySeat: n
           ↓ 新しい発言
         </button>
       )}
-      <div className="chat-input">
+      <div className={`chat-input${focus}`}>
         <input
           value={text}
           maxLength={200}
@@ -738,24 +749,24 @@ function MyArea(props: { view: MatchView; send: Send; settlement: SettlementView
         <div className="seat-name">
           <SeatMark seat={view.you.seat} />
           {view.isTop && view.phase === "playing" && (
-            <span className="crown" title="あなたが1位です">
+            <span className={`crown${tutFocus(view, "crown")}`} title="あなたが1位です">
               ♛
             </span>
           )}
-          {view.seats.find((x) => x.seat === view.you.seat)?.hanged && <HangedTag />}
+          {view.seats.find((x) => x.seat === view.you.seat)?.hanged && <HangedTag focus={tutFocus(view, "hanged")} />}
         </div>
-        <div className="coins" title="あなたの試合内所持金">
+        <div className={`coins${tutFocus(view, "money")}`} title="あなたの試合内所持金">
           <span className="coin-icon">◎</span>
           <span className="money">{view.you.money}</span>
           <span className="unit">万</span>
         </div>
         {l && l.penaltyYen > 0 && (
-          <div className="last" title="前のゲーム：誰も出資しなかったので、所持金の一部を払った">
+          <div className={`last${tutFocus(view, "last")}`} title="前のゲーム：誰も出資しなかったので、所持金の一部を払った">
             −{man(l.penaltyYen)}（誰も出資せず）
           </div>
         )}
         {l && l.penaltyYen === 0 && (
-          <div className="last" title="前のゲーム：出資／分配／ボーナス（／プールから受け取った額）">
+          <div className={`last${tutFocus(view, "last")}`} title="前のゲーム：出資／分配／ボーナス（／プールから受け取った額）">
             −{l.contribution} ＋{man(l.distributionYen)} ＋{man(l.bonusYen)}
             {l.poolYen > 0 && <> ＋プール{man(l.poolYen)}</>}
           </div>
@@ -802,13 +813,13 @@ function ContributionForm({ view, send }: { view: MatchView; send: Send }) {
         <span className="unit">/ {money}万</span>
       </div>
       <div className="quick">
-        <button onClick={() => set(0)} disabled={locked}>
+        <button className={tutFocus(view, "zero").trim() || undefined} onClick={() => set(0)} disabled={locked}>
           0
         </button>
         <button onClick={() => set(Math.floor(money / 2))} disabled={locked}>
           半分
         </button>
-        <button onClick={() => set(money)} disabled={locked}>
+        <button className={tutFocus(view, "allIn").trim() || undefined} onClick={() => set(money)} disabled={locked}>
           全額
         </button>
       </div>
@@ -822,7 +833,7 @@ function ContributionForm({ view, send }: { view: MatchView; send: Send }) {
         </button>
       ) : (
         <button
-          className="confirm primary"
+          className={`confirm primary${tutFocus(view, "confirm")}`}
           onClick={() => send({ type: "confirm", confirmed: true })}
           disabled={text !== "" && amount === null}
           title="締め切りまでは取り消せます。確定しなくても、締め切りの時点で入力している額が出資になります"
@@ -855,7 +866,7 @@ function Finished(props: { view: MatchView; send: Send; settlement: SettlementVi
         {practice ? (
           <span className="hint">次の練習試合がまもなく始まります</span>
         ) : view.kind === "tutorial" ? (
-          <button className="primary" onClick={props.onLobby} disabled={!settlement}>
+          <button className={`primary${tutFocus(view, "lobby")}`} onClick={props.onLobby} disabled={!settlement}>
             ロビーへ
           </button>
         ) : ended ? (

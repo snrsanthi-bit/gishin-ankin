@@ -92,3 +92,35 @@ test("締め切りはない（時間がたってもゲームが進まない）",
   assert.equal(view(room).game, 0);
   assert.ok(betrayer(room, 3) >= 0);
 });
+
+test("強調する場所：案内が触れている場所と、次にする操作。操作が進むと次の場所に移る", () => {
+  const room = newTutorial();
+  const focus = () => view(room).tutorial?.focus ?? [];
+  assert.deepEqual(focus(), ["allIn"], "1ゲーム目：まず全額");
+  assert.ok(room.setInput("me", view(room).you.money).ok);
+  assert.deepEqual(focus(), ["confirm"]);
+  assert.ok(room.confirm("me").ok);
+  assert.deepEqual(focus(), [], "確定したら、操作の強調は消える");
+  room.tick(0);
+  assert.deepEqual(focus(), ["money", "last", "lamps", "allIn"], "2ゲーム目：増えた所持金と内訳・連続のランプも");
+  play(room);
+  assert.deepEqual(focus(), ["money", "last", "lamps", "zero"]);
+  play(room);
+  // 4ゲーム目：所持金確認 → 吊る → 全額 → 確定（🔍と「吊る」は、裏切ったBotの席を指す）
+  const target = Number(view(room).tutorial?.text.match(/P(\d)/)?.[1]) - 1;
+  assert.deepEqual(focus(), ["crown", "check"], "1位の印（出ていれば）と、席の🔍");
+  assert.equal(view(room).tutorial?.seat, target);
+  assert.ok(room.checkMoney("me", target).ok);
+  assert.ok(focus().includes("vote") && focus().includes("voteBar"));
+  assert.equal(view(room).tutorial?.seat, target);
+  assert.ok(room.castVote("me", target, 0).ok);
+  assert.ok(focus().includes("allIn"));
+  assert.equal(view(room).tutorial?.seat, null);
+  assert.ok(room.setInput("me", view(room).you.money).ok);
+  assert.ok(focus().includes("confirm"));
+  assert.ok(room.confirm("me").ok);
+  room.tick(0);
+  assert.deepEqual(focus(), ["hanged", "zero"], "5ゲーム目：吊られた印");
+  for (let g = 4; g < TUTORIAL_SCRIPT.length; g++) play(room);
+  assert.deepEqual(focus(), ["lobby"], "終わったら「ロビーへ」");
+});

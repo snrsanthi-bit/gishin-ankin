@@ -33,7 +33,7 @@ import {
   type Rng,
   type RulesConfig,
 } from "@gishin-ankin/rules";
-import { fillText, stepOf, type TutorialStep } from "./tutorial.ts";
+import { fillText, stepOf, type TutorialFocus, type TutorialStep } from "./tutorial.ts";
 import { DEFAULT_CHAT_CONFIG, RateLimiter, cleanChatText, type ChatConfig, type ChatMessage, type StoredChatMessage } from "./chat.ts";
 
 export type RoomConfig = {
@@ -251,8 +251,11 @@ export type RoomView =
       isTop: boolean;
       seats: SeatView[];
       vote: VoteView;
-      /** チュートリアルの案内（チュートリアルのときだけ） */
-      tutorial: { text: string } | null;
+      /**
+       * チュートリアルの案内（チュートリアルのときだけ）。focus は強調する場所（案内が触れている場所と、次にする操作）。
+       * seat は、席の🔍・「吊る」を強調するときの席
+       */
+      tutorial: { text: string; focus: TutorialFocus[]; seat: number | null } | null;
       last: LastGameView | null;
       finished: FinishedView | null;
     };
@@ -1093,11 +1096,28 @@ export class Room {
     return this.players.map((p) => ({ playerId: p.id, seat: p.seat, bot: p.bot !== null }));
   }
 
-  private tutorialView(): { text: string } | null {
+  private tutorialView(): { text: string; focus: TutorialFocus[]; seat: number | null } | null {
     if (this.kind !== "tutorial" || !this.match) return null;
-    if (this.phase === "finished") return { text: "Drawで試合が終わりました。「ロビーへ」を押してください。" };
+    if (this.phase === "finished") return { text: "Drawで試合が終わりました。「ロビーへ」を押してください。", focus: ["lobby"], seat: null };
     const step = this.tutorialStep();
-    return step ? { text: fillText(step.text, seatLabel(this.betrayerSeat())) } : null;
+    if (!step) return null;
+    const betrayer = this.betrayerSeat();
+    const action = this.tutorialAction(step);
+    const onSeat = action === "check" || action === "vote";
+    const focus: TutorialFocus[] = [...(step.points ?? []), ...(action ? [action] : []), ...(action === "vote" ? (["voteBar"] as const) : [])];
+    return { text: fillText(step.text, seatLabel(betrayer)), focus, seat: onSeat ? betrayer : null };
+  }
+
+  /** チュートリアルで次にする操作（台本の順：所持金確認 → 投票 → 出資額 → 確定）。集計中や確定のあとは null */
+  private tutorialAction(step: TutorialStep): TutorialFocus | null {
+    const human = this.players.find((p) => !p.bot);
+    const match = this.match;
+    if (!human || !match || this.stage === "revealing") return null;
+    if (step.check && !this.tutorialChecked) return "check";
+    if (this.stage === "voting") return this.ballots.has(human.seat) ? null : "vote";
+    const want = step.you === "all" ? (match.seats[human.seat]?.money ?? 0) : 0;
+    if (human.input !== want) return step.you === "all" ? "allIn" : "zero";
+    return human.confirmed ? null : "confirm";
   }
 
   /** 試合の結果のまとめ。試合が始まる前は null。途中なら、その時点まで */
