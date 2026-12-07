@@ -208,3 +208,14 @@ export function hangSeat(state: MatchState, seat: number): MatchState {
   if (!state.seats[seat]) throw new Error("その席はありません");
   return { ...state, seats: state.seats.map((s, i) => (i === seat ? { ...s, hanged: true } : s)) };
 }
+
+/**
+ * 試合内所持金から払う（前のゲームの出資額の確認を買うときなど。払ったお金は運営に入り、試合からは消える）。
+ * 所持金が足りなければ例外
+ */
+export function payFromSeat(state: MatchState, seat: number, amount: number): MatchState {
+  const s = state.seats[seat];
+  if (!s) throw new Error("その席はありません");
+  if (!Number.isInteger(amount) || amount < 0 || amount > s.money) throw new Error("所持金が足りません");
+  return { ...state, seats: state.seats.map((x, i) => (i === seat ? { ...x, money: x.money - amount } : x)) };
+}

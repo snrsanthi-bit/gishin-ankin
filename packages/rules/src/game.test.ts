@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_CONFIG, type RulesConfig } from "./config.ts";
-import { hangSeat, newMatch, resolveGame, type Contribution, type MatchState } from "./game.ts";
+import { hangSeat, newMatch, payFromSeat, resolveGame, type Contribution, type MatchState } from "./game.ts";
 
 const cfg: RulesConfig = { ...DEFAULT_CONFIG, alphaBp: 500, gammaBp: 1500, betaBp: 10000 };
 const ALL = (s: MatchState): Contribution[] => s.seats.map((x) => x.money);
@@ -165,4 +165,14 @@ test("チュートリアルの台本（γ=0.15）の結果が設計書の試算�
   assert.deepEqual(mine.slice(0, 4), [120, 96, 196, 168]);
   assert.equal(s.draw, true);
   assert.equal(mine.at(-1), 318);
+});
+
+test("試合内所持金から払える。足りなければ払えない。ほかの席は変わらない", () => {
+  const s = payFromSeat(newMatch(cfg), 1, 20);
+  assert.deepEqual(
+    s.seats.map((x) => x.money),
+    [100, 80, 100, 100],
+  );
+  assert.throws(() => payFromSeat(s, 1, 81));
+  assert.throws(() => payFromSeat(s, 1, 1.5));
 });

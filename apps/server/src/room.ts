@@ -13,6 +13,7 @@
  * - 後から来た人は、次のゲームの受付が始まるときに、Botの席に入れ替わって座る
  */
 import {
+  BP,
   DEFAULT_CONFIG,
   PRACTICE_BOT_KINDS,
   botViewOf,
@@ -21,16 +22,18 @@ import {
   newMatch,
   nextFeeOf,
   hangSeat,
+  payFromSeat,
   resolveGame,
   shuffled,
   type Contribution,
   type GameResult,
   type Bot,
+  type BotKind,
   type MatchState,
   type Rng,
   type RulesConfig,
 } from "@gishin-ankin/rules";
-import { fillText, stepOf, type TutorialStep } from "./tutorial.ts";
+import { fillText, stepOf, type TutorialFocus, type TutorialStep } from "./tutorial.ts";
 import { DEFAULT_CHAT_CONFIG, RateLimiter, cleanChatText, type ChatConfig, type ChatMessage, type StoredChatMessage } from "./chat.ts";
 
 export type RoomConfig = {
@@ -44,6 +47,11 @@ export type RoomConfig = {
   revealDelayMs: number;
   /** 1試合あたりの所持金確認の回数 */
   moneyChecksPerMatch: number;
+  /**
+   * 前のゲームの出資額の確認の値段（試合内の元手に対する割合、bp）。n回目に買うときは n 番目の値段で、並べた数が1試合に買える回数。
+   * 所持金確認とはどちらか一方しか使えない（所持金確認を使ったら買えず、買ったら所持金確認は使えない。試算：claude/試算結果_2026-12-08_出資額確認の選択制.md）
+   */
+  lastCheckPricesBp: number[];
   rules: RulesConfig;
   chat: ChatConfig;
   /** Botが確定を押すまでの時間（受付開始から、この範囲でばらつかせる。性格とは関係なく決める） */
@@ -68,6 +76,7 @@ export const DEFAULT_ROOM_CONFIG: RoomConfig = {
   thinkMs: 180_000,
   revealDelayMs: 2_500,
   moneyChecksPerMatch: 1,
+  lastCheckPricesBp: [1000, 2000],
   rules: DEFAULT_CONFIG,
   chat: DEFAULT_CHAT_CONFIG,
   botConfirmMinMs: 5_000,
@@ -106,12 +115,30 @@ type Player = {
   input: number | null;
   confirmed: boolean;
   moneyChecksLeft: number;
+  /** 前のゲームの出資額の確認を、この試合で買った回数 */
+  lastChecksBought: number;
   /** Botならその頭。人間なら null */
   bot: Bot | null;
+  /** Botの推理（Botだけ）。人間に見える情報（自分の確認の結果）だけから作る */
+  mind: BotMind | null;
   /** Botが確定を押す時刻 */
   botConfirmAt: number | null;
   /** 投票権（1試合に1回）。「投票を開く」に賛成して投票が始まると失う（決定事項3-3） */
   voteRight: boolean;
+};
+
+/**
+ * Botの推理。他人の所持金は直接見ない。自分で確認した結果だけを手がかりにする（人間と同じ）。
+ * - 確認の選び方は性格で決める：疑い深いBotは前のゲームの出資額の確認を買い、そうでないBotは所持金確認を使う
+ * - 手がかり（怪しい席）があるときだけ、投票を提案・賛成し、その席に入れる。なければ票を入れない
+ *   （試算：手がかりのないまま吊ると、まじめな人を吊ってただ乗りを助ける。claude/試算結果_2026-12-07_投票.md）
+ */
+type BotMind = {
+  kind: BotKind;
+  /** 前のゲームの出資額の確認を選ぶか（false なら所持金確認） */
+  buysLastCheck: boolean;
+  /** 席 → 確認の結果（1：怪しい／-1：怪しくない） */
+  evidence: Map<number, number>;
 };
 
 export type SeatView = {
@@ -194,7 +221,20 @@ export type RoomView =
       stage: RoomStage;
       /** 集計中のとき、結果を表示する時刻（ミリ秒）。それ以外は null */
       revealAt: number | null;
-      you: { seat: number; money: number; input: number | null; confirmed: boolean; forfeited: boolean; moneyChecksLeft: number };
+      you: {
+        seat: number;
+        money: number;
+        input: number | null;
+        confirmed: boolean;
+        forfeited: boolean;
+        /** 所持金確認の残り（前のゲームの出資額の確認を買ったら0） */
+        moneyChecksLeft: number;
+        /**
+         * 前のゲームの出資額の確認。nextPrice は次に買うときの値段（万円）。買えなければ null
+         * （所持金確認を使った、買える回数を使い切った、チュートリアル）
+         */
+        lastCheck: { bought: number; nextPrice: number | null };
+      };
       game: number;
       gamesPerMatch: number;
       /** 終わったゲームごとの結果：全員が全額出資したか（連続回数の推移から分かる情報） */
@@ -211,8 +251,11 @@ export type RoomView =
       isTop: boolean;
       seats: SeatView[];
       vote: VoteView;
-      /** チュートリアルの案内（チュートリアルのときだけ） */
-      tutorial: { text: string } | null;
+      /**
+       * チュートリアルの案内（チュートリアルのときだけ）。focus は強調する場所（案内が触れている場所と、次にする操作）。
+       * seat は、席の🔍・「吊る」を強調するときの席
+       */
+      tutorial: { text: string; focus: TutorialFocus[]; seat: number | null } | null;
       last: LastGameView | null;
       finished: FinishedView | null;
     };
@@ -261,6 +304,8 @@ export class Room {
   private voteEndsAt: number | null = null;
   /** 投票：票を入れた席 → 入れた先の席（そのゲームの間は残す。チュートリアルの確認に使う） */
   private ballots = new Map<number, number>();
+  /** 投票イベントで、手がかりがないので票を入れなかったBotの席 */
+  private abstained = new Set<number>();
   /** この試合で行われた投票（牌譜に残す） */
   private readonly votes: VoteRecord[] = [];
   /** チュートリアル：このゲームで所持金確認をしたか */
@@ -294,7 +339,7 @@ export class Room {
     this.players.push(newPlayer(id));
     while (this.players.length < this.config.players) {
       const p = newPlayer(this.newBotId());
-      p.bot = this.newBot();
+      this.seatBot(p);
       this.players.push(p);
     }
     this.start(now);
@@ -342,7 +387,7 @@ export class Room {
     if (this.players.length === 0) return err("参加者がいません");
     while (this.players.length < this.config.players) {
       const p = newPlayer(this.newBotId());
-      p.bot = this.newBot();
+      this.seatBot(p);
       this.players.push(p);
     }
     this.start(now);
@@ -396,9 +441,10 @@ export class Room {
   private handToBot(player: Player, now: number): void {
     this.replaced.push(player.id);
     player.id = this.newBotId();
-    player.bot = this.newBot();
+    this.seatBot(player);
     player.connected = true;
     player.moneyChecksLeft = 0;
+    player.lastChecksBought = 0;
     player.input = null;
     player.confirmed = false;
     player.botConfirmAt = null;
@@ -409,10 +455,14 @@ export class Room {
     return `${BOT_ID_PREFIX}${this.nextBotId++}`;
   }
 
-  /** 性格は席に座るたびに選ぶ（前の試合の印象が当てにならないように） */
-  private newBot(): Bot {
+  /** 席にBotを座らせる。性格は席に座るたびに選ぶ（前の試合の印象が当てにならないように） */
+  private seatBot(player: Player): void {
     const kind = PRACTICE_BOT_KINDS[Math.floor(this.rng() * PRACTICE_BOT_KINDS.length)] ?? "reader";
-    return createBot(kind, this.rng);
+    player.bot = createBot(kind, this.rng);
+    // 疑い深さと許さなさから「捕まえたい」度合いを決め、高いほど出資額の確認を買う（約半々に分かれる）
+    const catcher = (this.rng() + this.rng()) / 2;
+    const p = Math.min(1, Math.max(0, 0.5 + 3 * (catcher - 0.5)));
+    player.mind = { kind, buysLastCheck: this.rng() < p, evidence: new Map() };
   }
 
   /** Botの出資額を決め、確定を押す時刻を決める（受付の始まりに呼ぶ） */
@@ -446,18 +496,22 @@ export class Room {
       if (!seatOwner || id === undefined) break;
       seatOwner.id = id;
       seatOwner.bot = null;
+      seatOwner.mind = null;
       seatOwner.botConfirmAt = null;
       seatOwner.connected = true;
       seatOwner.input = null;
       seatOwner.confirmed = false;
       seatOwner.moneyChecksLeft = this.config.moneyChecksPerMatch;
+      seatOwner.lastChecksBought = 0;
     }
     // 提案・票はゲームごとに数え直す（投票権は試合を通して1回）
     this.proposal = null;
     this.proposedThisGame.clear();
     this.voteEndsAt = null;
     this.ballots.clear();
+    this.abstained.clear();
     this.tutorialChecked = false;
+    for (const p of this.players) if (p.bot) this.botCheck(p);
     for (const p of this.players) if (p.bot) this.prepareBot(p, now);
     // チュートリアル：台本のゲームでは、裏切っていないBotの1人が提案し、もう1人が賛成して、すぐ投票イベントになる
     // （チュートリアルには時間の制限がないので、賛成の受付は待たない）
@@ -511,15 +565,14 @@ export class Room {
     return ok(undefined);
   }
 
-  /** 新しい提案が出たら、投票権の残っているBotが賛成するかを決める（連続が途切れたあとは賛成しやすい） */
+  /** 新しい提案が出たら、投票権の残っているBotが賛成するかを決める。手がかり（怪しい席）があるときだけ賛成する */
   private botsConsiderSupport(): void {
     const match = this.match;
     const proposal = this.proposal;
     if (!match || !proposal || this.kind === "tutorial") return;
-    const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
     for (const p of this.players) {
       if (!p.bot || !p.voteRight || proposal.supporters.has(p.seat) || match.seats[p.seat]?.forfeited) continue;
-      if (this.rng() < (broke ? 0.5 : 0.15)) proposal.supporters.add(p.seat);
+      if (this.botSuspect(p) !== null && this.rng() < 0.9) proposal.supporters.add(p.seat);
     }
   }
 
@@ -538,6 +591,7 @@ export class Room {
     this.stage = "voting";
     this.voteEndsAt = this.kind === "tutorial" ? Number.POSITIVE_INFINITY : at + this.config.voteMs;
     this.ballots.clear();
+    this.abstained.clear();
     for (const p of this.players) p.confirmed = false;
     for (const p of this.players) if (p.bot) this.botVote(p, at);
   }
@@ -565,7 +619,7 @@ export class Room {
     if (!player) return err("この部屋の参加者ではありません");
     const r = this.ballot(player, targetSeat);
     // 全員が投票したら、その場で集計して出資に戻る
-    if (r.ok && this.match && this.players.filter((p) => !this.match?.seats[p.seat]?.forfeited).every((p) => this.ballots.has(p.seat))) {
+    if (r.ok && this.match && this.players.filter((p) => !this.match?.seats[p.seat]?.forfeited).every((p) => this.hasVoted(p.seat))) {
       this.endVoting(now);
     }
     return r;
@@ -607,30 +661,80 @@ export class Room {
   }
 
   /**
-   * Botの投票：連続が途切れたあとは提案しやすい。投票イベントでは、ほかの席で一番お金を持っている席に入れる
-   * （人間が所持金確認や1位の通知から推理するのに近い形。外れることもある）
+   * Botの投票：手がかり（自分の確認で怪しかった席）があるときだけ提案し、投票イベントではその席に入れる。
+   * 手がかりがなければ票を入れない。他人の所持金は直接見ない（人間に見えない情報は使わない）
    */
   private botVote(player: Player, now: number): void {
     const match = this.match;
     if (!match || match.seats[player.seat]?.forfeited) return;
     if (this.stage === "accepting") {
       if (this.kind === "tutorial" || this.proposal || this.proposedThisGame.has(player.seat) || !player.voteRight) return;
-      const broke = this.history.length > 0 && this.history.at(-1)?.streakAfter === 0;
-      if (broke && this.rng() < 0.4) this.propose(player, true, now);
+      if (this.botSuspect(player) !== null && this.rng() < 0.8) this.propose(player, true, now);
       return;
     }
-    if (this.stage !== "voting" || this.ballots.has(player.seat)) return;
+    if (this.stage !== "voting" || this.hasVoted(player.seat)) return;
     if (this.kind === "tutorial") {
       // 台本：Botは全員、人間に入れる（人間が吊られる）
       const human = this.players.find((p) => !p.bot)?.seat ?? 0;
       this.ballots.set(player.seat, human);
       return;
     }
-    const others = match.seats.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== player.seat && !s.forfeited && !s.hanged);
-    if (others.length === 0) return;
-    const richest = others.reduce((a, b) => (b.s.money > a.s.money ? b : a));
-    const pick = this.rng() < 0.7 ? richest : (others[Math.floor(this.rng() * others.length)] ?? richest);
-    this.ballot(player, pick.i);
+    const target = this.botSuspect(player);
+    if (target === null) this.abstained.add(player.seat);
+    else this.ballot(player, target);
+  }
+
+  /** Botが怪しいと見ている席（まだ吊られていない席のうち、自分の確認で怪しかった席）。なければ null */
+  private botSuspect(player: Player): number | null {
+    const match = this.match;
+    if (!match || !player.mind) return null;
+    const cands = [...player.mind.evidence]
+      .filter(([seat, e]) => e > 0 && seat !== player.seat && !match.seats[seat]?.forfeited && !match.seats[seat]?.hanged)
+      .map(([seat]) => seat);
+    return cands.length > 0 ? (cands[Math.floor(this.rng() * cands.length)] ?? null) : null;
+  }
+
+  /**
+   * Botの確認（受付の始まりに呼ぶ）。連続が途切れたあと、まだ手がかりがなければ、まだ見ていない席を1人ずつ確かめる。
+   * 性格で選んだ方だけを使う：所持金確認なら1回、前のゲームの出資額の確認なら手がかりが出るまで買う
+   * （所持金の4分の1を超える値段なら買わない）。いつも0円のBotは確かめない
+   */
+  private botCheck(player: Player): void {
+    const match = this.match;
+    const mind = player.mind;
+    if (!match || !mind || this.kind === "tutorial" || mind.kind === "freeRider" || match.seats[player.seat]?.forfeited) return;
+    if (this.history.at(-1)?.streakAfter !== 0) return;
+    const unchecked = () =>
+      match.seats.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== player.seat && !s.forfeited && !s.hanged && !mind.evidence.has(i));
+    const pick = () => {
+      const c = unchecked();
+      return c.length > 0 ? (c[Math.floor(this.rng() * c.length)]?.i ?? null) : null;
+    };
+    if (!mind.buysLastCheck) {
+      if (player.moneyChecksLeft <= 0 || this.botSuspect(player) !== null) return;
+      const target = pick();
+      if (target === null) return;
+      const r = this.checkMoneyOf(player, target);
+      // 自分より1割5分以上多ければ怪しい（ただ乗りの分だけ多くなる）
+      if (r.ok) mind.evidence.set(target, r.value > (this.match?.seats[player.seat]?.money ?? 0) * 1.15 ? 1 : -1);
+      return;
+    }
+    while (this.botSuspect(player) === null) {
+      const price = this.lastCheckPrice(player);
+      const money = this.match?.seats[player.seat]?.money ?? 0;
+      if (price === null || price * 4 > money) return;
+      const target = pick();
+      if (target === null) return;
+      const r = this.checkLastOf(player, target);
+      if (!r.ok) return;
+      // 0円なら怪しい。出していれば、全額だったかまでは読まない
+      mind.evidence.set(target, r.value.amount === 0 ? 1 : -1);
+    }
+  }
+
+  /** 投票イベントで、票を入れたか（手がかりがないBotが票を入れないと決めた場合を含む） */
+  private hasVoted(seat: number): boolean {
+    return this.ballots.has(seat) || this.abstained.has(seat);
   }
 
   /** 退室・切断。待機中なら部屋から外し、試合中なら離席中として扱う */
@@ -653,6 +757,7 @@ export class Room {
     this.players.forEach((p, i) => {
       p.seat = seats[i] ?? i;
       p.moneyChecksLeft = this.config.moneyChecksPerMatch;
+      p.lastChecksBought = 0;
     });
     this.players.sort((a, b) => a.seat - b.seat);
     this.match = newMatch(this.config.rules, this.config.players);
@@ -700,9 +805,16 @@ export class Room {
 
   /** 所持金確認：相手の「ゲーム開始時の」所持金。入力中の出資額は反映しない。相手には通知しない */
   checkMoney(id: string, targetSeat: number): Result<number> {
-    const r = this.playing(id, true);
+    const player = this.players.find((p) => p.id === id && !p.bot);
+    if (!player) return err("この部屋の参加者ではありません");
+    return this.checkMoneyOf(player, targetSeat);
+  }
+
+  private checkMoneyOf(player: Player, targetSeat: number): Result<number> {
+    const r = this.playing(player.id, true);
     if (!r.ok) return r;
-    const { player, match } = r.value;
+    const { match } = r.value;
+    if (player.lastChecksBought > 0) return err("この試合では、前のゲームの出資額の確認を選んだので、所持金確認は使えません");
     if (player.moneyChecksLeft <= 0) return err("所持金確認は、この試合ではもう使いました");
     const target = match.seats[targetSeat];
     if (!target || targetSeat === player.seat) return err("確認できない席です");
@@ -711,6 +823,49 @@ export class Room {
     if (this.kind === "tutorial") this.tutorialChecked = true;
     player.moneyChecksLeft--;
     return ok(target.money);
+  }
+
+  /** 次に前のゲームの出資額の確認を買うときの値段（万円）。買えなければ null */
+  private lastCheckPrice(player: Player): number | null {
+    if (this.kind === "tutorial") return null;
+    if (player.moneyChecksLeft < this.config.moneyChecksPerMatch) return null; // 所持金確認を使った
+    const bp = this.config.lastCheckPricesBp[player.lastChecksBought];
+    if (bp === undefined) return null;
+    return Math.floor((this.config.rules.stake * bp) / BP);
+  }
+
+  /**
+   * 前のゲームの出資額の確認：試合内所持金で買い、相手が直前のゲームに出した額を見る。相手には通知しない。
+   * 所持金確認とはどちらか一方しか使えない。買うたびに値段が上がる。払ったお金は運営に入る
+   */
+  checkLast(id: string, targetSeat: number): Result<{ game: number; amount: number; price: number }> {
+    const player = this.players.find((p) => p.id === id && !p.bot);
+    if (!player) return err("この部屋の参加者ではありません");
+    return this.checkLastOf(player, targetSeat);
+  }
+
+  private checkLastOf(player: Player, targetSeat: number): Result<{ game: number; amount: number; price: number }> {
+    const r = this.playing(player.id, true);
+    if (!r.ok) return r;
+    const { match } = r.value;
+    if (this.kind === "tutorial") return err("チュートリアルでは使えません");
+    if (player.moneyChecksLeft < this.config.moneyChecksPerMatch) {
+      return err("この試合では所持金確認を使ったので、前のゲームの出資額の確認は買えません");
+    }
+    const price = this.lastCheckPrice(player);
+    if (price === null) return err("前のゲームの出資額の確認は、この試合ではもう買えません");
+    const last = this.history.at(-1);
+    if (!last) return err("まだ前のゲームがありません");
+    if (targetSeat === player.seat || !match.seats[targetSeat]) return err("確認できない席です");
+    const seen = last.seats[targetSeat];
+    if (!seen || match.seats[targetSeat]?.forfeited) return err("その席は前のゲームに参加していません");
+    const money = match.seats[player.seat]?.money ?? 0;
+    if (money < price) return err(`所持金が足りません（${price}万かかります）`);
+    this.match = payFromSeat(match, player.seat, price);
+    player.lastChecksBought++;
+    // 入力中の出資額が所持金を超えたら、所持金まで下げる（全額のつもりなら全額のまま）
+    if (player.input !== null && player.input > money - price) player.input = money - price;
+    return ok({ game: this.history.length - 1, amount: seen.contribution, price });
   }
 
   /**
@@ -732,8 +887,8 @@ export class Room {
     }
     if (this.stage === "voting") {
       // 途中でBotに引き継がれた席なども、票を入れる
-      for (const p of active()) if (p.bot && !this.ballots.has(p.seat)) this.botVote(p, now);
-      const allVoted = active().every((p) => this.ballots.has(p.seat));
+      for (const p of active()) if (p.bot && !this.hasVoted(p.seat)) this.botVote(p, now);
+      const allVoted = active().every((p) => this.hasVoted(p.seat));
       const timeUp = now >= (this.voteEndsAt ?? now) || (this.deadline !== null && now >= this.deadline);
       if (allVoted || timeUp) {
         this.endVoting(now);
@@ -857,7 +1012,8 @@ export class Room {
         input: player.input,
         confirmed: player.confirmed,
         forfeited: mySeat?.forfeited ?? false,
-        moneyChecksLeft: player.moneyChecksLeft,
+        moneyChecksLeft: player.lastChecksBought > 0 ? 0 : player.moneyChecksLeft,
+        lastCheck: { bought: player.lastChecksBought, nextPrice: this.lastCheckPrice(player) },
       },
       game: match.gamesPlayed,
       gamesPerMatch: this.config.rules.gamesPerMatch,
@@ -940,11 +1096,28 @@ export class Room {
     return this.players.map((p) => ({ playerId: p.id, seat: p.seat, bot: p.bot !== null }));
   }
 
-  private tutorialView(): { text: string } | null {
+  private tutorialView(): { text: string; focus: TutorialFocus[]; seat: number | null } | null {
     if (this.kind !== "tutorial" || !this.match) return null;
-    if (this.phase === "finished") return { text: "Drawで試合が終わりました。「ロビーへ」を押してください。" };
+    if (this.phase === "finished") return { text: "Drawで試合が終わりました。「ロビーへ」を押してください。", focus: ["lobby"], seat: null };
     const step = this.tutorialStep();
-    return step ? { text: fillText(step.text, seatLabel(this.betrayerSeat())) } : null;
+    if (!step) return null;
+    const betrayer = this.betrayerSeat();
+    const action = this.tutorialAction(step);
+    const onSeat = action === "check" || action === "vote";
+    const focus: TutorialFocus[] = [...(step.points ?? []), ...(action ? [action] : []), ...(action === "vote" ? (["voteBar"] as const) : [])];
+    return { text: fillText(step.text, seatLabel(betrayer)), focus, seat: onSeat ? betrayer : null };
+  }
+
+  /** チュートリアルで次にする操作（台本の順：所持金確認 → 投票 → 出資額 → 確定）。集計中や確定のあとは null */
+  private tutorialAction(step: TutorialStep): TutorialFocus | null {
+    const human = this.players.find((p) => !p.bot);
+    const match = this.match;
+    if (!human || !match || this.stage === "revealing") return null;
+    if (step.check && !this.tutorialChecked) return "check";
+    if (this.stage === "voting") return this.ballots.has(human.seat) ? null : "vote";
+    const want = step.you === "all" ? (match.seats[human.seat]?.money ?? 0) : 0;
+    if (human.input !== want) return step.you === "all" ? "allIn" : "zero";
+    return human.confirmed ? null : "confirm";
   }
 
   /** 試合の結果のまとめ。試合が始まる前は null。途中なら、その時点まで */
@@ -973,5 +1146,5 @@ export class Room {
 }
 
 function newPlayer(id: string): Player {
-  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, bot: null, botConfirmAt: null, voteRight: true };
+  return { id, seat: -1, connected: true, input: null, confirmed: false, moneyChecksLeft: 0, lastChecksBought: 0, bot: null, mind: null, botConfirmAt: null, voteRight: true };
 }

@@ -204,6 +204,12 @@ export class Hub {
         send(conn, { type: "moneyCheck", seat: msg.seat, money: r.value });
         break;
       }
+      case "checkLast": {
+        const r = room.checkLast(id, msg.seat);
+        if (!r.ok) return send(conn, { type: "error", message: r.error });
+        send(conn, { type: "lastCheck", seat: msg.seat, ...r.value });
+        break;
+      }
       case "chat": {
         const r = room.sendChat(id, msg.text, now);
         if (!r.ok) return send(conn, { type: "error", message: r.error });
