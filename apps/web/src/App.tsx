@@ -386,7 +386,7 @@ function Reactions({ seat, reacted, send }: { seat: number; reacted: string[]; s
 }
 
 const HANGED_RULE =
-  "投票で吊られた席。0円のとき、出資した人が半分以下なら分配を受け取れず、過半数なら分配が半分になる。出資したときは普通どおり";
+  "投票で吊られた席。0円のときは分配を受け取れない。出資したときは普通どおり";
 
 function HangedTag({ focus = "" }: { focus?: string }) {
   return (

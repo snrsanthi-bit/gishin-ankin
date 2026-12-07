@@ -49,7 +49,7 @@ test("台本どおりに進めると、10ゲーム目でDrawになり、全員 3
     play(room);
     money.push(view(room).you.money);
   }
-  assert.deepEqual(money, [120, 96, 196, 168, 232, 206, 232, 276, 330, 396]);
+  assert.deepEqual(money, [120, 96, 196, 168, 168, 193, 230, 275, 330, 396]);
   const v = view(room);
   assert.equal(v.phase, "finished");
   assert.equal(room.summary()?.draw, true);

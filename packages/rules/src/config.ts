@@ -20,7 +20,10 @@ export type RulesConfig = {
   gammaBp: number;
   /** 単独出資ボーナス倍率 β（bp） */
   betaBp: number;
-  /** 吊られた席が0円のとき、過半数が出資したゲームでの分配の重み（bp。ふつうの人を 10000 とする） */
+  /**
+   * 吊られた席が0円のとき、過半数が出資したゲームでの分配の重み（bp。ふつうの人を 10000 とする）。
+   * 2026-12-08 に 5000（半分）→ 0。住人が吊ったあとに協力を立て直すようになり、半分のままだと、吊られた人が立て直しにただ乗りできたため
+   */
   freeRiderShareBp: number;
   /**
    * 誰も出資しなかったときの罰（各自の所持金に対する割合、bp）。プールに入り、次に出資した人へ配る
@@ -47,7 +50,7 @@ export const DEFAULT_CONFIG: RulesConfig = {
   alphaBp: 500,
   gammaBp: 1500,
   betaBp: 10000,
-  freeRiderShareBp: 5000,
+  freeRiderShareBp: 0,
   idlePenaltyBp: 500,
   drawStreak: 5,
   absentForfeitGames: 3,

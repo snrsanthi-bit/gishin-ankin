@@ -135,10 +135,10 @@ test("全員が投票したらその場で集計し、吊られた席にはそ�
   assert.equal(v.game, 0, "同じゲームの出資に戻る");
   assert.equal(v.seats.find((s) => s.seat === d)?.hanged, true, "全員に見える");
   assert.deepEqual(v.vote.last, { game: 1, hangedSeat: d });
-  // このゲームで a・b・c が出資し、d は0円。過半数なので d の取り分は半分
+  // このゲームで a・b・c が出資し、d は0円。吊られているので、d は分配を受け取れない
   play(room, { a: 100, b: 100, c: 100 }, WINDOW);
-  // 吊られていなければ d は 100 ＋ 300÷4 ＝ 175。吊られているので 100 ＋ 300×0.5÷3.5 ＝ 142
-  assert.equal(view(room, "d").you.money, 142);
+  // 吊られていなければ d は 100 ＋ 300÷4 ＝ 175。吊られているので 100 のまま
+  assert.equal(view(room, "d").you.money, 100);
 });
 
 test("投票は時間（30秒）で締め切る。票が割れたら誰も吊られない", () => {
