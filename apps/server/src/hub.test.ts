@@ -125,6 +125,27 @@ test("所持金確認の結果は本人にだけ届く", () => {
   assert.equal(b.last("moneyCheck"), undefined);
 });
 
+test("前のゲームの出資額の確認の結果は本人にだけ届き、払った分だけ所持金が減る", () => {
+  const hub = hubWith();
+  const conns = fourJoined(hub);
+  for (const c of conns) {
+    send(hub, c, { type: "input", amount: 100 });
+    send(hub, c, { type: "confirm", confirmed: true });
+  }
+  hub.tick(DEFAULT_ROOM_CONFIG.revealDelayMs);
+  const [a, b] = conns;
+  assert.ok(a && b);
+  const bView = b.last("view")?.view;
+  assert.ok(bView && bView.phase === "playing" && bView.game === 1);
+  send(hub, a, { type: "checkLast", seat: bView.you.seat });
+  assert.deepEqual(a.last("lastCheck"), { type: "lastCheck", seat: bView.you.seat, game: 0, amount: 100, price: 10 });
+  assert.equal(b.last("lastCheck"), undefined);
+  const aView = a.last("view")?.view;
+  assert.ok(aView && aView.phase === "playing");
+  assert.equal(aView.you.money, 110);
+  assert.deepEqual(aView.you.lastCheck, { bought: 1, nextPrice: 20 });
+});
+
 test("切断しても、同じアカウントでつなぎ直せば同じ席に戻れる", () => {
   const hub = hubWith();
   const conns = fourJoined(hub);

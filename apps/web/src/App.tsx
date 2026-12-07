@@ -561,13 +561,12 @@ function Seat({
 }) {
   const state = seatState(seat, view.phase === "playing");
   const mine = checks.filter((c) => c.seat === seat.seat);
-  // 所持金確認は投票の間も使える（見えるのは、そのゲームの開始時の所持金）
-  const canCheck =
-    view.phase === "playing" &&
-    view.stage !== "revealing" &&
-    view.you.moneyChecksLeft > 0 &&
-    !view.you.forfeited &&
-    !seat.forfeited;
+  // 確認は投票の間も使える。所持金確認（無料）と、前のゲームの出資額の確認（有料）はどちらか一方
+  const canCheckNow = view.phase === "playing" && view.stage !== "revealing" && !view.you.forfeited && !seat.forfeited;
+  const canMoney = canCheckNow && view.you.moneyChecksLeft > 0;
+  const lastPrice = view.you.lastCheck.nextPrice;
+  const canLast = canCheckNow && lastPrice !== null && view.game >= 1;
+  const bothOpen = view.you.moneyChecksLeft > 0 && view.you.lastCheck.bought === 0 && lastPrice !== null;
   // もう吊られた席には入れられない（2回吊っても効き目は同じなので、票が割れるだけになる）
   const canVote = view.phase === "playing" && view.vote.open && !view.you.forfeited && !seat.forfeited && !seat.hanged;
   const voted = view.vote.myBallot === seat.seat;
@@ -585,11 +584,17 @@ function Seat({
       <div className="envelope" aria-label={state.label}>
         {state.icon}
       </div>
-      {mine.map((c, i) => (
-        <div key={i} className="checked" title={`ゲーム${c.game + 1}開始時の所持金`}>
-          {c.money}万
-        </div>
-      ))}
+      {mine.map((c, i) =>
+        c.kind === "money" ? (
+          <div key={i} className="checked" title={`ゲーム${c.game + 1}開始時の所持金`}>
+            {c.money}万
+          </div>
+        ) : (
+          <div key={i} className="checked" title={`ゲーム${c.game + 1}に出した額`}>
+            G{c.game + 1}の出資 {c.amount}万
+          </div>
+        ),
+      )}
       {canVote && (
         <button
           className={`small vote-btn ${voted ? "on" : ""}`}
@@ -600,14 +605,31 @@ function Seat({
         </button>
       )}
       <div className="seat-actions">
-        {canCheck && (
+        {(canMoney || canLast) && (
           <details className="fold">
-            <summary className="icon-btn" title="所持金を確認" aria-label="所持金を確認">
+            <summary className="icon-btn" title="確認する" aria-label="確認する">
               🔍
             </summary>
-            <button className="small" onClick={() => send({ type: "checkMoney", seat: seat.seat })}>
-              所持金を確認（残り{view.you.moneyChecksLeft}回）
-            </button>
+            {canMoney && (
+              <button
+                className="small"
+                onClick={() => send({ type: "checkMoney", seat: seat.seat })}
+                title="この席の、このゲーム開始時の所持金を見る（無料）"
+              >
+                所持金を確認（無料・残り{view.you.moneyChecksLeft}回）
+              </button>
+            )}
+            {canLast && (
+              <button
+                className="small"
+                disabled={view.you.money < lastPrice}
+                onClick={() => send({ type: "checkLast", seat: seat.seat })}
+                title={`この席が、ゲーム${view.game}に出した額を見る（試合内のお金から${lastPrice}万払う）`}
+              >
+                前のゲームの出資額（{lastPrice}万）
+              </button>
+            )}
+            {bothOpen && <div className="hint">どちらか一方だけ使えます</div>}
           </details>
         )}
         {!seat.bot && <Reactions seat={seat.seat} reacted={reacted} send={send} />}

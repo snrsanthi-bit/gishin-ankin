@@ -21,6 +21,8 @@ export type ClientMessage =
   | { type: "input"; amount: number }
   | { type: "confirm"; confirmed: boolean }
   | { type: "checkMoney"; seat: number }
+  /** 前のゲームの出資額の確認を買う（所持金確認とどちらか一方。買うたびに値段が上がる） */
+  | { type: "checkLast"; seat: number }
   | { type: "chat"; text: string }
   /** 試合が終わった部屋を出て、次の試合を探す */
   | { type: "next" }
@@ -63,6 +65,8 @@ export type ServerMessage =
   /** 画面に出す情報。now はサーバーの時刻（締め切りまでの残り時間の計算用） */
   | { type: "view"; view: RoomView; now: number }
   | { type: "moneyCheck"; seat: number; money: number }
+  /** 前のゲームの出資額の確認の結果。game はそのゲームの番号（0から）、price は払った額（万円） */
+  | { type: "lastCheck"; seat: number; game: number; amount: number; price: number }
   /** 新しいチャット（部屋の全員に届く） */
   | { type: "chat"; message: ChatMessage }
   /** 入室・入り直しのときに、それまでのチャットをまとめて送る */
@@ -106,6 +110,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       return typeof m["confirmed"] === "boolean" ? { type: "confirm", confirmed: m["confirmed"] } : null;
     case "checkMoney":
       return typeof m["seat"] === "number" ? { type: "checkMoney", seat: m["seat"] } : null;
+    case "checkLast":
+      return typeof m["seat"] === "number" && Number.isInteger(m["seat"]) ? { type: "checkLast", seat: m["seat"] } : null;
     case "chat": {
       const text = m["text"];
       return typeof text === "string" && text.length <= MAX_RAW_CHAT_LENGTH ? { type: "chat", text } : null;

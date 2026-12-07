@@ -1869,3 +1869,14 @@ button.link:hover {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* 確認（所持金・前のゲームの出資額）：開いたら縦に並べる */
+.seat-actions .fold[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.seat-actions .fold .hint {
+  font-size: 0.75rem;
+}

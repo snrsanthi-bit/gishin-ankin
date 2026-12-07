@@ -15,7 +15,13 @@ try {
   // 消せなくても困らない
 }
 
-export type MoneyCheck = { game: number; seat: number; money: number };
+/**
+ * 自分がした確認の結果。money：所持金確認（そのゲームの開始時の所持金）／
+ * last：前のゲームの出資額の確認（game はそのゲームの番号、amount はその席が出した額）
+ */
+export type MoneyCheck =
+  | { kind: "money"; game: number; seat: number; money: number }
+  | { kind: "last"; game: number; seat: number; amount: number; price: number };
 export type Status = "idle" | "connecting" | "open" | "reconnecting";
 /** 本番の誘い。answered：受けたあと（ほかの人の返事を待っている） */
 export type Invite = { deadline: number; answered: boolean };
@@ -86,9 +92,12 @@ export function useGame(onConnectFailed?: () => void) {
         case "moneyCheck": {
           const v = viewRef.current;
           const game = v && v.phase !== "waiting" ? v.game : 0;
-          setChecks((c) => [...c, { game, seat: msg.seat, money: msg.money }]);
+          setChecks((c) => [...c, { kind: "money", game, seat: msg.seat, money: msg.money }]);
           break;
         }
+        case "lastCheck":
+          setChecks((c) => [...c, { kind: "last", game: msg.game, seat: msg.seat, amount: msg.amount, price: msg.price }]);
+          break;
         case "chat":
           setChat((c) => (c.some((m) => m.id === msg.message.id) ? c : [...c, msg.message]));
           break;
