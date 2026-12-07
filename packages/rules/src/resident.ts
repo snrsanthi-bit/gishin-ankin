@@ -20,8 +20,14 @@ export const LATE_OPTIONS = [99, 10, 9, 8, 7] as const;
 /** 見限り：崩れたゲームがこの回数続いたら、その試合は出すのをやめる。99＝見限らない */
 export const PATIENCE_OPTIONS = [1, 2, 3, 99] as const;
 
+/**
+ * 頭の形の番号。性格の引き方を変えたときにも上げる（古い番号の頭は読まず、今の人生のまま性格を引き直す）。
+ * 2：欲の上限を 0.4 → 1.0 に（2026-12-08。Drawが多すぎたため）
+ */
+export const BRAIN_VERSION = 2;
+
 export type ResidentBrain = {
-  v: 1;
+  v: typeof BRAIN_VERSION;
   /** この頭を持っている人生。人生が変わったら生まれ直す */
   lifeId: string | null;
   /** 生まれつきの性格（0〜1） */
@@ -44,7 +50,10 @@ export type ResidentOptions = {
   temperature: number;
   /** 振り返り1回で手応えを動かす割合 */
   learningRate: number;
-  /** 生まれつきの欲の上限 */
+  /**
+   * 生まれつきの欲の上限。0.4 だと本番のDrawが5割を超えた（人間が全額を出し続けると2試合に1回）。
+   * 1.0 で約3割（決定事項4章「Drawはなかなか起きない」）。お金のふくらみも半分ほどになる
+   */
   greedMax: number;
   /** 気分の振れの上限 */
   moodMax: number;
@@ -57,7 +66,7 @@ export type ResidentOptions = {
 export const DEFAULT_RESIDENT_OPTIONS: ResidentOptions = {
   temperature: 8,
   learningRate: 0.05,
-  greedMax: 0.4,
+  greedMax: 1.0,
   moodMax: 0.6,
   biasSd: 0.2,
   noise: 0.5,
@@ -72,9 +81,8 @@ function gauss(rng: Rng): number {
 /** 生まれる：性格を引き、経験は初期値（抜けない・見限らないを少しだけ好む新人） */
 export function newBrain(rng: Rng, lifeId: string | null, options: ResidentOptions = DEFAULT_RESIDENT_OPTIONS): ResidentBrain {
   return {
-    v: 1,
+    v: BRAIN_VERSION,
     lifeId,
-    // 欲は低めに生まれる（試算では、学ぶうちに0.1前後に落ち着いた。高い欲から始めると協力が育つ前に崩れる）
     greed: options.greedMax * rng(),
     forgive: rng(),
     suspicion: rng(),
@@ -92,7 +100,7 @@ export function parseBrain(data: unknown): ResidentBrain | null {
   if (typeof data !== "object" || data === null) return null;
   const b = data as Partial<ResidentBrain>;
   const nums = (a: unknown, n: number) => Array.isArray(a) && a.length === n && a.every((x) => typeof x === "number" && Number.isFinite(x));
-  if (b.v !== 1) return null;
+  if (b.v !== BRAIN_VERSION) return null;
   for (const k of ["greed", "forgive", "suspicion", "moodVol", "biasGreed", "biasForgive", "matches"] as const) {
     if (typeof b[k] !== "number" || !Number.isFinite(b[k])) return null;
   }

@@ -75,7 +75,6 @@ if (voided > 0) console.log(`終わっていなかった試合を ${voided} 件�
 // Bot住人：アカウントと人生を持ち、本番の空いた席に座る。人がいる間は裏で住人だけの試合もする
 const residentCount = Number(env["RESIDENTS"] ?? DEFAULT_RESIDENT_COUNT);
 const residents = residentCount > 0 ? new ResidentService(store, lives, DEFAULT_ROOM_CONFIG.rules, { count: residentCount }) : null;
-if (residents) await residents.ensure(new Date());
 const roomConfig = { ...DEFAULT_ROOM_CONFIG, thinkMs: thinkSec * 1000, revealDelayMs: revealSec * 1000 };
 
 const hub = new Hub({
@@ -170,6 +169,14 @@ server.listen(port, () => {
     .filter(Boolean)
     .join("・");
   console.log(`保存先：${label}／ログイン：${logins || "なし（設定を確かめてください）"}`);
-  if (residents) console.log(`Bot住人：${residentCount}人（裏の試合は、ログインしている人がいる間だけ）`);
+  // 住人の準備（足りない住人を作る・頭を引き直す）は、受け付けを始めてから裏で進める。
+  // DBとの往復が多く、待ってから開くとホスティングがポートを見つけられないため。準備が終わるまでは、住人を選ぶ処理（空いた席を埋める・裏の試合）が準備の終わりを待つ
+  if (residents) {
+    const t0 = Date.now();
+    residents.ensure(new Date()).then(
+      () => console.log(`Bot住人：${residentCount}人の準備ができました（${((Date.now() - t0) / 1000).toFixed(1)}秒。裏の試合は、ログインしている人がいる間だけ）`),
+      (error: unknown) => console.error("Bot住人の準備に失敗しました", error),
+    );
+  }
   if (staticDir) console.log(`画面：${staticDir}`);
 });

@@ -62,7 +62,7 @@ export class ResidentService {
   private readonly newId: () => string;
   /** 試合に座っている（座ろうとしている）住人と、その試合で選んだ手 */
   private readonly playing = new Map<string, ResidentPlay | null>();
-  private ensured = false;
+  private ensuring: Promise<void> | null = null;
   private backgroundRunning = false;
 
   constructor(store: Store, lives: LifeService, rules: RulesConfig, options: ResidentServiceOptions = {}) {
@@ -77,8 +77,19 @@ export class ResidentService {
     this.newId = options.newId ?? randomUUID;
   }
 
-  /** 住人がそろっているようにする（足りなければ作る。人生が終わっていれば生まれ直させる） */
-  async ensure(now: Date): Promise<void> {
+  /**
+   * 住人がそろっているようにする（足りなければ作る。人生が終わっていれば生まれ直させる）。
+   * 同時に呼ばれても1回だけ動く。失敗したら次に呼ばれたときにやり直す
+   */
+  ensure(now: Date): Promise<void> {
+    this.ensuring ??= this.doEnsure(now).catch((error: unknown) => {
+      this.ensuring = null;
+      throw error;
+    });
+    return this.ensuring;
+  }
+
+  private async doEnsure(now: Date): Promise<void> {
     const accounts = await this.store.tx((tx) => tx.listResidentAccounts());
     const used = new Set(accounts.map((a) => a.discordId));
     let n = 1;
@@ -91,7 +102,6 @@ export class ResidentService {
     for (const a of await this.store.tx((tx) => tx.listResidentAccounts())) {
       if (!this.playing.has(a.id)) await this.reborn(a.id, now);
     }
-    this.ensured = true;
   }
 
   /** 人生が終わっていたら新しい人生を始める。頭が今の人生のものでなければ、生まれ直す */
@@ -114,7 +124,7 @@ export class ResidentService {
    * 選んだ住人は、release か afterMatch まで、ほかの試合には選ばれない
    */
   async pick(n: number, now: Date): Promise<ResidentSeat[]> {
-    if (!this.ensured) await this.ensure(now);
+    await this.ensure(now);
     const accounts = shuffled(await this.store.tx((tx) => tx.listResidentAccounts()), this.rng);
     const out: ResidentSeat[] = [];
     for (const a of accounts) {
@@ -176,7 +186,7 @@ export class ResidentService {
   /**
    * ロビー：鉱石を売り買いする（1回に1つまで）。人間と同じ条件（自分の人生と、取引の相場）だけを見る。
    * - 買う：借金がなく、買っても参加費3回分の現金が残り、相場が基準価格以下（割安か普通）の種類があれば、ときどき1個買う。
-   *   疑い深い住人ほど保険（担保）を持ちたがる
+   *   疑い深い住人ほど保険（担保）を持ちたがり、相場が基準より安いほど買いやすい（下がりすぎる前に買い支えが入る）
    * - 売る：買った値段より2割以上高く売れる鉱石があれば、ときどき売る（利益を確定する）
    */
   private async visitLobby(accountId: string, view: LifeView, now: Date): Promise<void> {
@@ -194,7 +204,8 @@ export class ResidentService {
       .sort((a, b) => a.price / this.market.kinds[a.kind].basePrice - b.price / this.market.kinds[b.kind].basePrice);
     const pickKind = cheap[0];
     if (!pickKind || !ORE_KINDS.includes(pickKind.kind)) return;
-    if (this.rng() < 0.15 + 0.3 * brain.suspicion) await this.lives.buyOre(accountId, pickKind.kind, now);
+    const cheapness = 1 - pickKind.price / this.market.kinds[pickKind.kind].basePrice;
+    if (this.rng() < Math.min(0.95, 0.15 + 0.3 * brain.suspicion + 1.5 * cheapness)) await this.lives.buyOre(accountId, pickKind.kind, now);
   }
 
   /**
