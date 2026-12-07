@@ -396,15 +396,19 @@ function HangedTag({ focus = "" }: { focus?: string }) {
   );
 }
 
+/** チュートリアルで「次に押すもの」。それ以外の強調は「案内が説明しているもの」 */
+const TUTORIAL_ACTIONS: readonly TutorialFocus[] = ["allIn", "zero", "confirm", "check", "vote", "lobby"];
+
 /**
- * チュートリアルで、案内が指している場所なら " tut-focus"（光らせる）。それ以外は ""。
+ * チュートリアルで、案内が指している場所ならクラス名を返す（先頭に空白つき）。それ以外は ""。
+ * 次に押すものは " tut-focus"（枠＋脈打つ光）、説明しているものは " tut-point"（点線の枠だけ）。
  * seat を渡したときは、その席を指しているときだけ（席の🔍・「吊る」）
  */
 function tutFocus(view: MatchView, key: TutorialFocus, seat?: number): string {
   const t = view.tutorial;
   if (!t || !t.focus.includes(key)) return "";
   if (seat !== undefined && t.seat !== seat) return "";
-  return " tut-focus";
+  return TUTORIAL_ACTIONS.includes(key) ? " tut-focus" : " tut-point";
 }
 
 /**
@@ -574,7 +578,8 @@ function Seat({
   const mine = checks.filter((c) => c.seat === seat.seat);
   // 確認は投票の間も使える。所持金確認（無料）と、前のゲームの出資額の確認（有料）はどちらか一方
   const canCheckNow = view.phase === "playing" && view.stage !== "revealing" && !view.you.forfeited && !seat.forfeited;
-  const canMoney = canCheckNow && view.you.moneyChecksLeft > 0;
+  // チュートリアルでは、確認する場面（案内が指している席）でだけ出す
+  const canMoney = canCheckNow && view.you.moneyChecksLeft > 0 && (view.kind !== "tutorial" || tutFocus(view, "check", seat.seat) !== "");
   const lastPrice = view.you.lastCheck.nextPrice;
   const canLast = canCheckNow && lastPrice !== null && view.game >= 1;
   const bothOpen = view.you.moneyChecksLeft > 0 && view.you.lastCheck.bought === 0 && lastPrice !== null;
@@ -755,22 +760,24 @@ function MyArea(props: { view: MatchView; send: Send; settlement: SettlementView
           )}
           {view.seats.find((x) => x.seat === view.you.seat)?.hanged && <HangedTag focus={tutFocus(view, "hanged")} />}
         </div>
-        <div className={`coins${tutFocus(view, "money")}`} title="あなたの試合内所持金">
-          <span className="coin-icon">◎</span>
-          <span className="money">{view.you.money}</span>
-          <span className="unit">万</span>
+        <div className={`me-money${tutFocus(view, "money") || tutFocus(view, "last")}`}>
+          <div className="coins" title="あなたの試合内所持金">
+            <span className="coin-icon">◎</span>
+            <span className="money">{view.you.money}</span>
+            <span className="unit">万</span>
+          </div>
+          {l && l.penaltyYen > 0 && (
+            <div className="last" title="前のゲーム：誰も出資しなかったので、所持金の一部を払った">
+              −{man(l.penaltyYen)}（誰も出資せず）
+            </div>
+          )}
+          {l && l.penaltyYen === 0 && (
+            <div className="last" title="前のゲーム：出資／分配／ボーナス（／プールから受け取った額）">
+              −{l.contribution} ＋{man(l.distributionYen)} ＋{man(l.bonusYen)}
+              {l.poolYen > 0 && <> ＋プール{man(l.poolYen)}</>}
+            </div>
+          )}
         </div>
-        {l && l.penaltyYen > 0 && (
-          <div className={`last${tutFocus(view, "last")}`} title="前のゲーム：誰も出資しなかったので、所持金の一部を払った">
-            −{man(l.penaltyYen)}（誰も出資せず）
-          </div>
-        )}
-        {l && l.penaltyYen === 0 && (
-          <div className={`last${tutFocus(view, "last")}`} title="前のゲーム：出資／分配／ボーナス（／プールから受け取った額）">
-            −{l.contribution} ＋{man(l.distributionYen)} ＋{man(l.bonusYen)}
-            {l.poolYen > 0 && <> ＋プール{man(l.poolYen)}</>}
-          </div>
-        )}
       </div>
       {view.phase === "playing" && !view.you.forfeited && <ContributionForm key={view.game} view={view} send={send} />}
       {view.phase === "playing" && view.you.forfeited && <div className="note">棄権しました</div>}

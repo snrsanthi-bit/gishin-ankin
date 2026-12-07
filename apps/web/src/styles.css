@@ -528,6 +528,12 @@ input.invalid {
   text-shadow: 0 0 8px var(--bad);
   cursor: help;
 }
+.me-money {
+  display: grid;
+  gap: 2px;
+  justify-self: start;
+  padding: 0 4px;
+}
 .coins {
   display: flex;
   align-items: baseline;
@@ -1897,6 +1903,12 @@ button.link:hover {
   50% {
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent);
   }
+}
+/* 案内が説明しているもの：点線の枠だけ（光らせない）。次に押すもの（.tut-focus）と見分けられるように */
+.tut-point {
+  outline: 1.5px dashed color-mix(in srgb, var(--accent) 80%, transparent);
+  outline-offset: 3px;
+  border-radius: 8px;
 }
 @media (prefers-reduced-motion: reduce) {
   .tut-focus {
