@@ -108,19 +108,26 @@ export class StandingService {
 
   /** 本番で棄権した。段階を上げ、2回目からは待ち時間をつける */
   async recordForfeit(accountId: string, matchId: string | null, now: Date): Promise<Sanction> {
-    return this.store.tx(async (tx) => {
-      const st = (await tx.getStanding(accountId)) ?? emptyStanding(accountId);
-      const level = decayedLevel(st.forfeitLevel, 0, st.forfeitAt, now, this.config.forfeitDecayDays) + 1;
-      const wait = waitFor(this.config.forfeitWaitMinutes, level);
-      const next: Standing = { ...st, forfeitLevel: level, forfeitAt: now };
-      await tx.putStanding(block(next, wait, "forfeit", now));
-      return tx.addSanction({ accountId, kind: "forfeit", level, waitMinutes: wait, matchId, note: null, createdAt: now, seenAt: null });
-    });
+    return this.store.tx((tx) => this.applyForfeit(tx, accountId, matchId, now));
+  }
+
+  /**
+   * 棄権を記録する（呼んだ側のトランザクションの中で）。試合後の処理（LifeService.finishMatch）と同じトランザクションで呼び、
+   * 試合は終わったのに棄権が数えられていない、ということが起きないようにする
+   */
+  async applyForfeit(tx: Tx, accountId: string, matchId: string | null, now: Date): Promise<Sanction> {
+    const st = await tx.lockStanding(accountId);
+    const level = decayedLevel(st.forfeitLevel, 0, st.forfeitAt, now, this.config.forfeitDecayDays) + 1;
+    const wait = waitFor(this.config.forfeitWaitMinutes, level);
+    const next: Standing = { ...st, forfeitLevel: level, forfeitAt: now };
+    await tx.putStanding(block(next, wait, "forfeit", now));
+    return tx.addSanction({ accountId, kind: "forfeit", level, waitMinutes: wait, matchId, note: null, createdAt: now, seenAt: null });
   }
 
   /**
    * 運営が通報を確認して決める。違反なしなら通報を閉じるだけ。
-   * 警告・重大な違反なら段階を上げて待ち時間をつける（waitMinutes を渡せば、表の値の代わりにそれを使う）
+   * 警告・重大な違反なら段階を上げて待ち時間をつける（waitMinutes を渡せば、表の値の代わりにそれを使う）。
+   * 段階は lockStanding で固定してから読む（呼ぶ側が、その前に lockStanding していてもよい）
    */
   async decide(
     tx: Tx,
@@ -128,7 +135,7 @@ export class StandingService {
     now: Date,
   ): Promise<Sanction | null> {
     if (input.decision === "none") return null;
-    const st = (await tx.getStanding(input.accountId)) ?? emptyStanding(input.accountId);
+    const st = await tx.lockStanding(input.accountId);
     const current = decayedLevel(st.warningLevel, st.warningFloor, st.warningAt, now, this.config.warningDecayDays);
     const level = current + 1;
     const wait = clampWait(input.waitMinutes ?? waitFor(this.config.warningWaitMinutes, level), this.config.maxWaitMinutes);

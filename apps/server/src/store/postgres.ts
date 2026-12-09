@@ -625,6 +625,13 @@ class PostgresTx implements Tx {
     );
   }
 
+  async lockStanding(accountId: string): Promise<Standing> {
+    await this.query("INSERT INTO account_standing (account_id) VALUES ($1) ON CONFLICT (account_id) DO NOTHING", [accountId]);
+    const r = await this.one<StandingRow>("SELECT * FROM account_standing WHERE account_id = $1 FOR UPDATE", [accountId]);
+    if (!r) throw new Error("段階を読めませんでした");
+    return toStanding(r);
+  }
+
   async addSanction(x: Omit<Sanction, "id">): Promise<Sanction> {
     const r = await this.one<SanctionRow>(
       `INSERT INTO sanctions (account_id, kind, level, wait_minutes, match_id, note, created_at, seen_at)
