@@ -7,7 +7,7 @@ import { bgm } from "./bgm.ts";
 import { Help } from "./Help.tsx";
 import { useBgmVolume } from "./useBgm.ts";
 
-export function Menu({ name, onLogout }: { name?: string; onLogout?: () => void }) {
+export function Menu({ name, onLogout, admin }: { name?: string; onLogout?: () => void; admin?: boolean }) {
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const volume = useBgmVolume();
@@ -68,6 +68,11 @@ export function Menu({ name, onLogout }: { name?: string; onLogout?: () => void 
           >
             遊び方・規約・クレジット
           </button>
+          {admin && (
+            <a role="menuitem" className="button" href="/admin">
+              運営の画面
+            </a>
+          )}
           {onLogout && (
             <button role="menuitem" onClick={onLogout}>
               ログアウト

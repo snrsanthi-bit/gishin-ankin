@@ -10,9 +10,11 @@ import type {
   RecordDetailView,
   RecordSummaryView,
   SettlementView,
+  StandingNotice,
+  StandingView,
   TrajectoryView,
 } from "@gishin-ankin/server/protocol";
-import { borrowFor, elapsed, feeBreakdown, man, seatLabel, signedMan, skyStage, type SkyStage } from "./format.ts";
+import { borrowFor, elapsed, feeBreakdown, man, seatLabel, signedMan, skyStage, waitLeft, waitText, type SkyStage } from "./format.ts";
 import type { Me } from "./useAuth.ts";
 import type { Status } from "./useGame.ts";
 import { PHOTO_ROOM, PLACEHOLDER_ROOM, ownedItems, type ItemId, type SpotDef, type SpotId } from "./roomArt.ts";
@@ -45,8 +47,15 @@ export function Lobby(props: {
   onBuyOre: (kind: string) => Promise<string | null>;
   onSellOre: (oreId: string) => Promise<string | null>;
   onSellOreKind: (kind: string) => Promise<string | null>;
+  /** 処分・棄権の待ち時間と知らせ */
+  standing?: StandingView | null;
+  /** 運営の画面を開けるか（メニューに入口を出す） */
+  admin?: boolean;
+  /** 知らせを見た */
+  onNoticesSeen?: () => void;
 }) {
   const { life } = props;
+  const blocked = useWaitLeft(props.standing?.blockedUntil ?? null);
   const searching = props.status !== "idle";
   const sky = life ? skyStage(life.debt, life.borrowingCap) : 0;
   const [open, setOpen] = useState<SpotId | null>(null);
@@ -59,7 +68,7 @@ export function Lobby(props: {
         items={life?.items ?? []}
         oreKinds={[...new Set(life?.ores.map((o) => o.kind) ?? [])]}
         shelfNote={oreGain === null ? undefined : signedMan(oreGain)}
-        onDoor={searching || life?.tutorial ? undefined : props.onStart}
+        onDoor={searching || life?.tutorial || blocked ? undefined : props.onStart}
         onOpen={(id) => {
           if (id === "pc" || id === "shelf" || id === "mirror" || id === "ledger") setOpen(id);
         }}
@@ -76,7 +85,10 @@ export function Lobby(props: {
           onClose={() => setOpen(null)}
         />
       )}
-      <TopHud me={props.me} life={life} onLogout={props.onLogout} />
+      <TopHud me={props.me} life={life} onLogout={props.onLogout} admin={props.admin === true} />
+      {props.standing && props.standing.notices.length > 0 && (
+        <NoticeDialog notices={props.standing.notices} onClose={() => props.onNoticesSeen?.()} />
+      )}
       {life?.tutorial ? (
         <TutorialBar stage={life.tutorial} searching={searching} error={props.error} onStart={props.onTutorial} />
       ) : (
@@ -89,10 +101,55 @@ export function Lobby(props: {
           onStart={props.onStart}
           onCancel={props.onCancel}
           onPractice={props.onPractice}
+          blocked={blocked === null ? null : { left: blocked, reason: props.standing?.blockedReason ?? null }}
         />
       )}
     </main>
   );
+}
+
+/** 待ち時間の残り（1秒ごとに数え直す）。待ち時間がなければ null */
+function useWaitLeft(until: string | null): string | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [until]);
+  return waitLeft(until, now);
+}
+
+/** 処分・棄権の知らせ（まだ見ていないもの）。閉じたら見たことにする */
+function NoticeDialog({ notices, onClose }: { notices: StandingNotice[]; onClose: () => void }) {
+  return (
+    <div className="overlay">
+      <div className="invite notice" role="dialog" aria-label="運営からのお知らせ">
+        <p className="invite-title">お知らせ</p>
+        <ul className="notice-list">
+          {notices.map((n, i) => (
+            <li key={i}>{noticeText(n)}</li>
+          ))}
+        </ul>
+        <div className="quick">
+          <button className="primary" onClick={onClose}>
+            わかった
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function noticeText(n: StandingNotice): string {
+  const wait = waitText(n.waitMinutes);
+  if (n.kind === "forfeit") {
+    return wait
+      ? `棄権が続いたため（${n.level}回目）、${wait}は試合を探せません。棄権のない日が7日続くと1段階戻ります。`
+      : "本番の試合で3ゲーム続けて、締め切りまでに何も入力しなかったので、棄権として記録しました。続くと、試合を探せない待ち時間がつきます。";
+  }
+  const what = n.kind === "serious" ? "重大な違反として、運営から警告を受けました" : "運営から警告を受けました";
+  const why = n.note ? `理由：${n.note}。` : "";
+  return `${what}（段階${n.level}）。${why}${wait ? `${wait}は試合を探せません。` : "次に違反があると、待ち時間がつきます。"}`;
 }
 
 /**
@@ -122,7 +179,7 @@ function TutorialBar(props: { stage: "match" | "mirror"; searching: boolean; err
 }
 
 /** 上：何日目・安全／危険・所持金・借金・借入の上限 */
-function TopHud({ me, life, onLogout }: { me: Me; life: LifeView | null; onLogout: () => void }) {
+function TopHud({ me, life, onLogout, admin }: { me: Me; life: LifeView | null; onLogout: () => void; admin: boolean }) {
   const debtRatio = life && life.borrowingCap > 0 ? Math.min(1, life.debt / life.borrowingCap) : 0;
   return (
     <header className="room-hud">
@@ -157,7 +214,7 @@ function TopHud({ me, life, onLogout }: { me: Me; life: LifeView | null; onLogou
             )}
           </div>
         )}
-        <Menu name={me.displayName} onLogout={onLogout} />
+        <Menu name={me.displayName} onLogout={onLogout} admin={admin} />
       </div>
     </header>
   );
@@ -173,6 +230,8 @@ function JoinBar(props: {
   onStart: () => void;
   onCancel: () => void;
   onPractice: () => void;
+  /** 処分・棄権の待ち時間中なら、残りと理由 */
+  blocked: { left: string; reason: "warning" | "forfeit" | null } | null;
 }) {
   const { life, searching } = props;
   const [confirming, setConfirming] = useState(false);
@@ -245,9 +304,15 @@ function JoinBar(props: {
               </span>
               {borrow > 0 && <span className="bar-sub borrow">うち{borrow}万を借ります</span>}
             </div>
-            <button className="primary big" onClick={() => (borrow > 0 ? setConfirming(true) : props.onStart())}>
-              参加する
-            </button>
+            {props.blocked ? (
+              <span className="bar-blocked" role="status">
+                {props.blocked.reason === "forfeit" ? "棄権が続いたため" : "運営の判断により"}、{props.blocked.left}は試合を探せません
+              </span>
+            ) : (
+              <button className="primary big" onClick={() => (borrow > 0 ? setConfirming(true) : props.onStart())}>
+                参加する
+              </button>
+            )}
             <button className="rank" disabled title="準備中">
               ランクマッチ <span className="soon">準備中</span>
             </button>

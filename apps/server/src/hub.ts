@@ -34,6 +34,8 @@ export interface LifeGate {
   saveChat(chat: ChatToSave): Promise<void>;
   /** 賞賛・通報を記録する。できなければ理由 */
   react?(kind: "praise" | "report", matchId: string, from: string, to: string, seat: number, now: Date): Promise<string | null>;
+  /** 本番で棄権した人を記録する（棄権カウンター。決定事項8章） */
+  recordForfeit?(accountId: string, matchId: string, now: Date): Promise<void>;
   /** 練習試合の記録（お金は動かない。チャットを残すため） */
   startPractice(matchId: string, seats: readonly { seat: number; accountId: string | null }[], now: Date): Promise<void>;
   finishPractice(matchId: string, summary: MatchSummary, now: Date): Promise<void>;
@@ -735,6 +737,17 @@ export class Hub {
       // 試合は進行中のまま残る。次にサーバーを起動したときに無効になり、入場前の状態に戻る
       console.error(error);
       this.releaseResidents(room);
+      return;
+    }
+    // 本番で棄権した人間（住人・Botを除く）は、棄権カウンターを上げる。チュートリアルは数えない
+    if (room.kind !== "real" || !life.recordForfeit) return;
+    for (const s of summary.seats) {
+      if (!s.forfeited || s.bot) continue;
+      try {
+        await life.recordForfeit(s.playerId, this.matchId(room), new Date(now));
+      } catch (error) {
+        console.error(error);
+      }
     }
   }
 

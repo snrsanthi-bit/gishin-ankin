@@ -13,6 +13,9 @@ import {
   type Ore,
   type Praise,
   type Report,
+  type Sanction,
+  type SanctionKind,
+  type Standing,
   type OreMarketRow,
   type OreState,
   type Match,
@@ -75,7 +78,7 @@ export class PostgresStore implements Store {
   /** テスト用：表を空にする */
   async truncateAll(): Promise<void> {
     await this.pool.query(
-      "TRUNCATE resident_brains, bgm_tracks, ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
+      "TRUNCATE sanctions, account_standing, resident_brains, bgm_tracks, ore_price_history, praises, reports, chat_holds, chat_messages, match_seats, life_items, life_quotes, ores, ore_market, lives, matches, sessions, accounts RESTART IDENTITY CASCADE",
     );
   }
 
@@ -232,6 +235,71 @@ function toSeat(r: SeatRow): MatchSeat {
         };
   return { matchId: r.match_id, seat: r.seat, accountId: r.account_id, lifeId: r.life_id, entry, settlement };
 }
+
+type ReportRow = {
+  match_id: string;
+  from_account: string;
+  to_account: string;
+  seat: number;
+  status: Report["status"];
+  decision: string | null;
+  created_at: Date;
+  resolved_at: Date | null;
+};
+const toReport = (r: ReportRow): Report => ({
+  matchId: r.match_id,
+  fromAccount: r.from_account,
+  toAccount: r.to_account,
+  seat: r.seat,
+  status: r.status,
+  decision: r.decision,
+  createdAt: r.created_at,
+  resolvedAt: r.resolved_at,
+});
+
+type StandingRow = {
+  account_id: string;
+  warning_level: number;
+  warning_floor: number;
+  warning_at: Date | null;
+  forfeit_level: number;
+  forfeit_at: Date | null;
+  blocked_until: Date | null;
+  blocked_reason: Standing["blockedReason"];
+};
+const toStanding = (r: StandingRow): Standing => ({
+  accountId: r.account_id,
+  warningLevel: r.warning_level,
+  warningFloor: r.warning_floor,
+  warningAt: r.warning_at,
+  forfeitLevel: r.forfeit_level,
+  forfeitAt: r.forfeit_at,
+  blockedUntil: r.blocked_until,
+  blockedReason: r.blocked_reason,
+});
+
+type SanctionRow = {
+  id: number;
+  account_id: string;
+  kind: SanctionKind;
+  level: number;
+  wait_minutes: number;
+  match_id: string | null;
+  note: string | null;
+  created_at: Date;
+  seen_at: Date | null;
+};
+const toSanction = (r: SanctionRow): Sanction => ({
+  id: r.id,
+  accountId: r.account_id,
+  kind: r.kind,
+  level: r.level,
+  waitMinutes: r.wait_minutes,
+  matchId: r.match_id,
+  note: r.note,
+  createdAt: r.created_at,
+  seenAt: r.seen_at,
+});
 
 type ChatRow = {
   id: number;
@@ -515,6 +583,72 @@ class PostgresTx implements Tx {
     );
   }
 
+  async listReports(status: Report["status"] | null, limit: number): Promise<Report[]> {
+    const r = await this.query<ReportRow>(
+      `SELECT * FROM reports WHERE ($1::text IS NULL OR status = $1) ORDER BY created_at DESC, match_id, from_account LIMIT $2`,
+      [status, limit],
+    );
+    return r.rows.map(toReport);
+  }
+
+  async listReportsAbout(matchId: string, toAccount: string): Promise<Report[]> {
+    const r = await this.query<ReportRow>(
+      "SELECT * FROM reports WHERE match_id = $1 AND to_account = $2 ORDER BY created_at, from_account",
+      [matchId, toAccount],
+    );
+    return r.rows.map(toReport);
+  }
+
+  async resolveReports(matchId: string, toAccount: string, decision: string, at: Date): Promise<number> {
+    const r = await this.query(
+      `UPDATE reports SET status = 'resolved', decision = $3, resolved_at = $4
+       WHERE match_id = $1 AND to_account = $2 AND status = 'open'`,
+      [matchId, toAccount, decision, at],
+    );
+    return r.rowCount ?? 0;
+  }
+
+  async getStanding(accountId: string): Promise<Standing | null> {
+    const r = await this.one<StandingRow>("SELECT * FROM account_standing WHERE account_id = $1", [accountId]);
+    return r && toStanding(r);
+  }
+
+  async putStanding(st: Standing): Promise<void> {
+    await this.query(
+      `INSERT INTO account_standing
+         (account_id, warning_level, warning_floor, warning_at, forfeit_level, forfeit_at, blocked_until, blocked_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (account_id) DO UPDATE SET
+         warning_level = $2, warning_floor = $3, warning_at = $4, forfeit_level = $5, forfeit_at = $6,
+         blocked_until = $7, blocked_reason = $8`,
+      [st.accountId, st.warningLevel, st.warningFloor, st.warningAt, st.forfeitLevel, st.forfeitAt, st.blockedUntil, st.blockedReason],
+    );
+  }
+
+  async addSanction(x: Omit<Sanction, "id">): Promise<Sanction> {
+    const r = await this.one<SanctionRow>(
+      `INSERT INTO sanctions (account_id, kind, level, wait_minutes, match_id, note, created_at, seen_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [x.accountId, x.kind, x.level, x.waitMinutes, x.matchId, x.note, x.createdAt, x.seenAt],
+    );
+    if (!r) throw new Error("処分を記録できませんでした");
+    return toSanction(r);
+  }
+
+  async listSanctions(accountId: string): Promise<Sanction[]> {
+    const r = await this.query<SanctionRow>("SELECT * FROM sanctions WHERE account_id = $1 ORDER BY id", [accountId]);
+    return r.rows.map(toSanction);
+  }
+
+  async markSanctionsSeen(accountId: string, at: Date): Promise<void> {
+    await this.query("UPDATE sanctions SET seen_at = $2 WHERE account_id = $1 AND seen_at IS NULL", [accountId, at]);
+  }
+
+  async listLivesOfAccount(accountId: string): Promise<Life[]> {
+    const r = await this.query<LifeRow>("SELECT * FROM lives WHERE account_id = $1 ORDER BY started_at, id", [accountId]);
+    return r.rows.map(toLife);
+  }
+
   async countPraisesTo(accountId: string): Promise<number> {
     const r = await this.one<{ n: number }>("SELECT count(*)::int AS n FROM praises WHERE to_account = $1", [accountId]);
     return r?.n ?? 0;
@@ -674,6 +808,14 @@ class PostgresTx implements Tx {
 
   async listChatMessages(matchId: string): Promise<ChatRecord[]> {
     const r = await this.query<ChatRow>("SELECT * FROM chat_messages WHERE match_id = $1 ORDER BY id", [matchId]);
+    return r.rows.map(toChat);
+  }
+
+  async listChatOfAccount(accountId: string, since: Date, limit: number): Promise<ChatRecord[]> {
+    const r = await this.query<ChatRow>(
+      "SELECT * FROM chat_messages WHERE account_id = $1 AND created_at > $2 ORDER BY created_at DESC, id DESC LIMIT $3",
+      [accountId, since, limit],
+    );
     return r.rows.map(toChat);
   }
 

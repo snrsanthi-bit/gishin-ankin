@@ -17,6 +17,7 @@
  *   RESIDENTS        Bot住人の数（既定40。0 なら住人なし）
  *   RESIDENT_FILL_SEC 待ち始めてから空いた席に住人を座らせるまで（秒。既定10）
  *   RESIDENT_BG_SEC  住人だけの裏の試合の間隔（秒。既定60）。ログインしている人がいる間だけ回す
+ *   ADMIN_DISCORD_IDS 運営の画面（/admin）を開ける人の Discord のユーザーID（カンマ区切り）。開発用の仮ログインなら dev:名前
  */
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -30,6 +31,8 @@ import { LifeService } from "./life/service.ts";
 import { ProfileService } from "./life/profile.ts";
 import { BgmLibrary } from "./bgm.ts";
 import { Moderation } from "./life/moderation.ts";
+import { StandingService } from "./life/standing.ts";
+import { AdminService } from "./life/admin.ts";
 import { createHttpHandler, originAllowed, sessionToken } from "./http.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
 import { MemoryStore } from "./store/memory.ts";
@@ -46,6 +49,7 @@ const allowedOrigins = (env["ALLOWED_ORIGINS"] ?? "").split(",").map((s) => s.tr
 const botSecret = env["BOT_LOGIN_SECRET"]?.trim() || null;
 const defaultStatic = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const staticDir = env["STATIC_DIR"] ?? (existsSync(defaultStatic) ? defaultStatic : null);
+const adminIds = new Set((env["ADMIN_DISCORD_IDS"] ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 
 async function openStore(): Promise<{ store: Store; label: string }> {
   const url = env["DATABASE_URL"];
@@ -67,6 +71,8 @@ const profiles = new ProfileService(store);
 const bgm = new BgmLibrary(store);
 const archive = new Archive(store);
 const moderation = new Moderation(store);
+const standing = new StandingService(store);
+const admin = new AdminService(store, standing);
 
 // 前回止まったときに終わっていなかった試合を無効にし、入場前の状態に戻す
 const voided = await lives.voidUnfinished(new Date());
@@ -81,7 +87,8 @@ const hub = new Hub({
   roomConfig,
   ...(residents ? { residents, residentFillMs: Number(env["RESIDENT_FILL_SEC"] ?? 10) * 1000 } : {}),
   life: {
-    checkEntry: (accountId) => lives.checkEntry(accountId),
+    // 処分・棄権の待ち時間中は試合を探せない（続いている試合に戻るのは止めない）
+    checkEntry: async (accountId) => (await standing.blockedMessage(accountId, new Date())) ?? lives.checkEntry(accountId),
     checkTutorial: (accountId) => lives.checkTutorial(accountId),
     startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
     finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
@@ -89,6 +96,9 @@ const hub = new Hub({
     finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
     react: (kind, matchId, from, to, seat, now) => moderation.react(kind, matchId, from, to, seat, now),
+    recordForfeit: async (accountId, matchId, now) => {
+      await standing.recordForfeit(accountId, matchId, now);
+    },
   },
 });
 
@@ -106,6 +116,9 @@ const server = createServer(
     profiles,
     bgm,
     isPlaying: (accountId) => hub.isPlaying(accountId),
+    standing,
+    admin,
+    isAdmin: (account) => adminIds.has(account.discordId),
   }),
 );
 
@@ -169,6 +182,7 @@ server.listen(port, () => {
     .filter(Boolean)
     .join("・");
   console.log(`保存先：${label}／ログイン：${logins || "なし（設定を確かめてください）"}`);
+  console.log(adminIds.size > 0 ? `運営の画面（/admin）：${adminIds.size}人` : "運営の画面（/admin）：ADMIN_DISCORD_IDS が空なので、誰も開けません");
   // 住人の準備（足りない住人を作る・頭を引き直す）は、受け付けを始めてから裏で進める。
   // DBとの往復が多く、待ってから開くとホスティングがポートを見つけられないため。準備が終わるまでは、住人を選ぶ処理（空いた席を埋める・裏の試合）が準備の終わりを待つ
   if (residents) {

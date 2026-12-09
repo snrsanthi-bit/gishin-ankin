@@ -18,6 +18,11 @@
  *   GET  /api/records/:id    牌譜（1試合）
  *   POST /api/ores/buy       鉱石を買う { kind }
  *   POST /api/ores/sell      鉱石を売る { oreId } か { kind }（種類だけなら、損の少ないものから自動で選ぶ）
+ *   POST /api/standing/seen  処分・棄権の知らせを見た
+ *   運営だけ（それ以外の人には「見つかりません」）
+ *   GET  /api/admin/cases    通報の事案の一覧
+ *   GET  /api/admin/case?match=&account=   事案の中身
+ *   POST /api/admin/decide   判断する { matchId, accountId, decision: none|warning|serious, waitMinutes?, note? }
  *
  * POST は Content-Type: application/json のときだけ受け付ける（別のサイトのフォームから送らせないため）
  */
@@ -35,6 +40,8 @@ import {
 import type { DiscordOAuth } from "./auth/discord.ts";
 import type { LifeService } from "./life/service.ts";
 import type { ProfileService } from "./life/profile.ts";
+import type { StandingService } from "./life/standing.ts";
+import type { AdminService } from "./life/admin.ts";
 import { isBgmScene, type BgmLibrary } from "./bgm.ts";
 import { serveStatic } from "./static.ts";
 import type { Account } from "./store/types.ts";
@@ -58,10 +65,17 @@ export type HttpOptions = {
   lives?: LifeService;
   profiles?: ProfileService;
   bgm?: BgmLibrary;
+  /** 処分・棄権（待ち時間と知らせ） */
+  standing?: StandingService;
+  /** 運営の画面 */
+  admin?: AdminService;
+  /** 運営か（運営の画面を開けるか） */
+  isAdmin?: (account: Account) => boolean;
   now?: () => Date;
 };
 
-const MAX_BODY_BYTES = 1024;
+const MAX_BODY_BYTES = 2048;
+const DECISIONS = ["none", "warning", "serious"] as const;
 
 export type HttpHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 
@@ -86,11 +100,60 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
         const account = await auth.resolve(sessionToken(req), now());
         if (!account) return json(res, 401, { error: "ログインしていません" });
         const life = options.lives ? await options.lives.currentView(account.id, now()) : null;
+        const standing = options.standing ? await options.standing.view(account.id, now()) : null;
         return json(res, 200, {
           account: publicAccount(account),
           playing: options.isPlaying?.(account.id) ?? false,
           life,
+          standing,
+          admin: options.isAdmin?.(account) ?? false,
         });
+      }
+
+      if (method === "POST" && path === "/api/standing/seen") {
+        const body = await readJson(req);
+        if (!body.ok) return json(res, body.status, { error: body.error });
+        const account = await auth.resolve(sessionToken(req), now());
+        if (!account) return json(res, 401, { error: "ログインしていません" });
+        await options.standing?.markSeen(account.id, now());
+        return json(res, 200, { ok: true });
+      }
+
+      if (path.startsWith("/api/admin/")) {
+        const body = method === "POST" ? await readJson(req) : null;
+        if (body && !body.ok) return json(res, body.status, { error: body.error });
+        const account = await auth.resolve(sessionToken(req), now());
+        const admin = options.admin;
+        // 運営でなければ、画面があることも知らせない
+        if (!account || !admin || !options.isAdmin?.(account)) return json(res, 404, { error: "見つかりません" });
+        if (method === "GET" && path === "/api/admin/cases") return json(res, 200, { cases: await admin.cases() });
+        if (method === "GET" && path === "/api/admin/case") {
+          const detail = await admin.caseDetail(url.searchParams.get("match") ?? "", url.searchParams.get("account") ?? "", now());
+          return detail ? json(res, 200, { case: detail }) : json(res, 404, { error: "見つかりません" });
+        }
+        if (method === "POST" && path === "/api/admin/decide" && body?.ok) {
+          const v = (typeof body.value === "object" && body.value !== null ? body.value : {}) as Record<string, unknown>;
+          const decision = DECISIONS.find((d) => d === v["decision"]);
+          const wait = v["waitMinutes"];
+          if (typeof v["matchId"] !== "string" || typeof v["accountId"] !== "string" || !decision) {
+            return json(res, 400, { error: "判断の中身が足りません" });
+          }
+          if (wait !== undefined && wait !== null && (typeof wait !== "number" || !Number.isFinite(wait) || wait < 0)) {
+            return json(res, 400, { error: "待ち時間は0以上の分で入れてください" });
+          }
+          const error = await admin.decide(
+            {
+              matchId: v["matchId"],
+              accountId: v["accountId"],
+              decision,
+              waitMinutes: typeof wait === "number" ? wait : null,
+              note: typeof v["note"] === "string" ? v["note"] : null,
+            },
+            now(),
+          );
+          return error ? json(res, 409, { error }) : json(res, 200, { ok: true });
+        }
+        return json(res, 404, { error: "見つかりません" });
       }
 
       if (

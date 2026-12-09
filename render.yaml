@@ -30,3 +30,5 @@ services:
         sync: false
       - key: BOT_LOGIN_SECRET # Bot のログインの合言葉（openssl rand -base64 32）
         sync: false
+      - key: ADMIN_DISCORD_IDS # 運営の画面（/admin）を開ける人の Discord のユーザーID（カンマ区切り）
+        sync: false

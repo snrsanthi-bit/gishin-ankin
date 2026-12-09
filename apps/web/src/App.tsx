@@ -14,6 +14,10 @@ import type { ChatMessage, ClientMessage, LifeView, QueueView, RoomView, SeatVie
 import { useGame, type Invite, type MoneyCheck, type Status } from "./useGame.ts";
 import { useAuth, type AuthOptions } from "./useAuth.ts";
 import { LifeEnded, Lobby, SettlementPanel } from "./Lobby.tsx";
+import { AdminPage } from "./Admin.tsx";
+
+/** 運営の画面（/admin）を開いているか。運営の画面では試合に自動で戻らない */
+const onAdminPage = typeof location !== "undefined" && location.pathname === "/admin";
 import { borrowFor, clockwise, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan } from "./format.ts";
 
 type MatchView = Extract<RoomView, { phase: "playing" | "finished" }>;
@@ -34,7 +38,7 @@ export function App() {
   const resumed = useRef(false);
   const playing = auth.state.kind === "in" && auth.state.playing;
   useEffect(() => {
-    if (playing && !resumed.current) {
+    if (playing && !resumed.current && !onAdminPage) {
       resumed.current = true;
       start();
     }
@@ -64,6 +68,7 @@ export function App() {
     case "out":
       return <Login options={auth.state.options} error={auth.error} onDevLogin={(name) => void auth.loginDev(name)} />;
   }
+  if (onAdminPage) return <AdminPage admin={auth.state.admin} />;
   const me = auth.state.me;
   if (!g.view && auth.state.playing && g.status !== "idle") {
     return (
@@ -116,6 +121,9 @@ export function App() {
           onBuyOre={auth.buyOre}
           onSellOre={auth.sellOre}
           onSellOreKind={auth.sellOreKind}
+          standing={auth.state.standing}
+          admin={auth.state.admin}
+          onNoticesSeen={() => void auth.noticesSeen()}
         />
         {inviteDialog}
       </>

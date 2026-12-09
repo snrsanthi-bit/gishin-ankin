@@ -551,6 +551,109 @@ export function storeContract(name: string, factory: StoreFactory): void {
         });
         assert.deepEqual(counts, { old: 0, held: 2, heldExpired: 0, heldForever: 1, new: 1 });
       });
+
+      test("アカウントごとに、期間内のものを新しい順に読める", async () => {
+        await seed(2);
+        await store.tx(async (tx) => {
+          await tx.createMatch(match("m1"));
+          await tx.createMatch(match("m2"));
+          await tx.addChatMessage({ matchId: "m1", seat: 0, accountId: "acc-1", text: "古い", original: null, createdAt: at(1) });
+          await tx.addChatMessage({ matchId: "m1", seat: 1, accountId: "acc-2", text: "ほかの人", original: null, createdAt: at(2) });
+          await tx.addChatMessage({ matchId: "m2", seat: 0, accountId: "acc-1", text: "中", original: null, createdAt: at(3) });
+          await tx.addChatMessage({ matchId: "m2", seat: 0, accountId: "acc-1", text: "新しい", original: "元", createdAt: at(4) });
+        });
+        const list = await store.tx((tx) => tx.listChatOfAccount("acc-1", at(1), 10));
+        assert.deepEqual(list.map((m) => [m.matchId, m.text, m.original]), [["m2", "新しい", "元"], ["m2", "中", null]]);
+        assert.equal((await store.tx((tx) => tx.listChatOfAccount("acc-1", at(0), 1))).length, 1);
+      });
+    });
+
+    describe("処分と棄権", () => {
+      test("通報を状態ごとに新しい順に読み、事案ごとに対応済みにできる", async () => {
+        await seed(3);
+        await store.tx(async (tx) => {
+          await tx.createMatch(match("m1"));
+          const r = (from: number, to: number, minutes: number) => ({
+            matchId: "m1",
+            fromAccount: `acc-${from}`,
+            toAccount: `acc-${to}`,
+            seat: to - 1,
+            status: "open" as const,
+            decision: null,
+            createdAt: at(minutes),
+            resolvedAt: null,
+          });
+          await tx.addReport(r(1, 3, 1));
+          await tx.addReport(r(2, 3, 2));
+          await tx.addReport(r(3, 1, 3));
+        });
+        const open = await store.tx((tx) => tx.listReports("open", 10));
+        assert.deepEqual(open.map((r) => [r.fromAccount, r.toAccount]), [["acc-3", "acc-1"], ["acc-2", "acc-3"], ["acc-1", "acc-3"]]);
+        assert.deepEqual((await store.tx((tx) => tx.listReportsAbout("m1", "acc-3"))).map((r) => r.fromAccount), ["acc-1", "acc-2"]);
+        assert.equal(await store.tx((tx) => tx.resolveReports("m1", "acc-3", "警告", at(10))), 2);
+        assert.equal(await store.tx((tx) => tx.resolveReports("m1", "acc-3", "警告", at(11))), 0, "2回目は何も変えない");
+        const resolved = await store.tx((tx) => tx.listReports("resolved", 10));
+        assert.deepEqual(resolved.map((r) => [r.fromAccount, r.decision, r.resolvedAt?.getTime()]), [
+          ["acc-2", "警告", at(10).getTime()],
+          ["acc-1", "警告", at(10).getTime()],
+        ]);
+        assert.equal((await store.tx((tx) => tx.listReports(null, 2))).length, 2);
+      });
+
+      test("段階を書いて読み、書き換えられる。下がらない段階は段階を超えられない", async () => {
+        await seed(1);
+        assert.equal(await store.tx((tx) => tx.getStanding("acc-1")), null);
+        const st = {
+          accountId: "acc-1",
+          warningLevel: 2,
+          warningFloor: 1,
+          warningAt: at(1),
+          forfeitLevel: 0,
+          forfeitAt: null,
+          blockedUntil: at(60),
+          blockedReason: "warning" as const,
+        };
+        await store.tx((tx) => tx.putStanding(st));
+        assert.deepEqual(await store.tx((tx) => tx.getStanding("acc-1")), st);
+        const next = { ...st, forfeitLevel: 1, forfeitAt: at(5), blockedUntil: null, blockedReason: null };
+        await store.tx((tx) => tx.putStanding(next));
+        assert.deepEqual(await store.tx((tx) => tx.getStanding("acc-1")), next);
+        await assert.rejects(store.tx((tx) => tx.putStanding({ ...st, warningFloor: 3 })), conflict);
+        await assert.rejects(store.tx((tx) => tx.putStanding({ ...st, accountId: "acc-9" })), conflict);
+      });
+
+      test("処分の記録を足して古い順に読み、知らせを見たことにできる", async () => {
+        await seed(2);
+        await store.tx((tx) => tx.createMatch(match("m1")));
+        const a = await store.tx((tx) =>
+          tx.addSanction({ accountId: "acc-1", kind: "forfeit", level: 1, waitMinutes: 0, matchId: "m1", note: null, createdAt: at(1), seenAt: null }),
+        );
+        const b = await store.tx((tx) =>
+          tx.addSanction({ accountId: "acc-1", kind: "warning", level: 2, waitMinutes: 60, matchId: null, note: "暴言", createdAt: at(2), seenAt: null }),
+        );
+        assert.ok(a.id < b.id);
+        assert.deepEqual(await store.tx((tx) => tx.listSanctions("acc-1")), [a, b]);
+        assert.deepEqual(await store.tx((tx) => tx.listSanctions("acc-2")), []);
+        await store.tx((tx) => tx.markSanctionsSeen("acc-1", at(3)));
+        assert.deepEqual((await store.tx((tx) => tx.listSanctions("acc-1"))).map((x) => x.seenAt?.getTime()), [at(3).getTime(), at(3).getTime()]);
+        await assert.rejects(
+          store.tx((tx) => tx.addSanction({ ...a, matchId: "nothing" })),
+          conflict,
+        );
+      });
+
+      test("アカウントの人生を始まった順に読める", async () => {
+        await seed(1);
+        await store.tx(async (tx) => {
+          const first = (await tx.getLife("life-1"))!;
+          await tx.updateLife({ ...first, status: "ended", endedAt: at(5) });
+          await tx.createLife(life(1, { id: "life-1b", startedAt: at(6) }));
+        });
+        assert.deepEqual((await store.tx((tx) => tx.listLivesOfAccount("acc-1"))).map((l) => [l.id, l.status]), [
+          ["life-1", "ended"],
+          ["life-1b", "alive"],
+        ]);
+      });
     });
   });
 }

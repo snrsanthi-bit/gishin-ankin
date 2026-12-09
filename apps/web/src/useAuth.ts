@@ -2,15 +2,18 @@
  * ログイン状態。サーバーの /api/me で確かめる（ログインの印はクッキーで、画面からは読めない）
  */
 import { useCallback, useEffect, useState } from "react";
-import type { LifeView } from "@gishin-ankin/server/protocol";
+import type { LifeView, StandingView } from "@gishin-ankin/server/protocol";
 
 export type AuthOptions = { dev: boolean; discord: boolean };
 export type Me = { displayName: string };
 
 export type AuthState =
   | { kind: "loading" }
-  /** playing：試合の途中（リロードしたあとなど）。画面は自動で試合に戻る。life：今の人生のお金 */
-  | { kind: "in"; me: Me; playing: boolean; life: LifeView | null }
+  /**
+   * playing：試合の途中（リロードしたあとなど）。画面は自動で試合に戻る。life：今の人生のお金。
+   * standing：処分・棄権の待ち時間と、まだ見ていない知らせ。admin：運営の画面を開けるか
+   */
+  | { kind: "in"; me: Me; playing: boolean; life: LifeView | null; standing: StandingView | null; admin: boolean }
   | { kind: "out"; options: AuthOptions }
   | { kind: "offline" };
 
@@ -54,8 +57,15 @@ export function useAuth() {
     try {
       const me = await fetchJson("/api/me");
       if (me.status === 200) {
-        const body = me.body as { account: Me; playing?: boolean; life?: LifeView | null };
-        setState({ kind: "in", me: body.account, playing: body.playing === true, life: body.life ?? null });
+        const body = me.body as { account: Me; playing?: boolean; life?: LifeView | null; standing?: StandingView | null; admin?: boolean };
+        setState({
+          kind: "in",
+          me: body.account,
+          playing: body.playing === true,
+          life: body.life ?? null,
+          standing: body.standing ?? null,
+          admin: body.admin === true,
+        });
         return;
       }
       const options = await fetchJson("/api/auth-options");
@@ -124,5 +134,15 @@ export function useAuth() {
   const sellOre = useCallback((oreId: string) => trade("/api/ores/sell", { oreId }), [trade]);
   const sellOreKind = useCallback((kind: string) => trade("/api/ores/sell", { kind }), [trade]);
 
-  return { state, error, refresh, loginDev, logout, startNewLife, buyItem, buyOre, sellOre, sellOreKind };
+  /** 処分・棄権の知らせを見た */
+  const noticesSeen = useCallback(async () => {
+    setState((s) => (s.kind === "in" && s.standing ? { ...s, standing: { ...s.standing, notices: [] } } : s));
+    try {
+      await postJson("/api/standing/seen", {});
+    } catch {
+      // 次に開いたときにまた出るだけ
+    }
+  }, []);
+
+  return { state, error, refresh, loginDev, logout, startNewLife, buyItem, buyOre, sellOre, sellOreKind, noticesSeen };
 }

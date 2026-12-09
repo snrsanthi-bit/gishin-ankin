@@ -22,6 +22,8 @@ import {
   type Ore,
   type Praise,
   type Report,
+  type Sanction,
+  type Standing,
   type OreMarketRow,
   type OreState,
   type Tx,
@@ -45,6 +47,9 @@ type State = {
   priceHistory: { kind: string; price: number; at: Date }[];
   bgm: Map<string, { title: string; data: Uint8Array }>;
   residentBrains: Map<string, unknown>;
+  standings: Map<string, Standing>;
+  sanctions: Sanction[];
+  sanctionSeq: number;
 };
 
 const seatKey = (matchId: string, seat: number) => `${matchId}\u0000${seat}`;
@@ -69,6 +74,9 @@ function emptyState(): State {
     priceHistory: [],
     bgm: new Map(),
     residentBrains: new Map(),
+    standings: new Map(),
+    sanctions: [],
+    sanctionSeq: 0,
   };
 }
 
@@ -308,6 +316,70 @@ class MemoryTx implements Tx {
     this.s.reports.push(copy(r));
   }
 
+  async listReports(status: Report["status"] | null, limit: number): Promise<Report[]> {
+    return this.s.reports
+      .filter((r) => status === null || r.status === status)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit)
+      .map(copy);
+  }
+
+  async listReportsAbout(matchId: string, toAccount: string): Promise<Report[]> {
+    return this.s.reports
+      .filter((r) => r.matchId === matchId && r.toAccount === toAccount)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map(copy);
+  }
+
+  async resolveReports(matchId: string, toAccount: string, decision: string, at: Date): Promise<number> {
+    let n = 0;
+    for (const r of this.s.reports) {
+      if (r.matchId !== matchId || r.toAccount !== toAccount || r.status !== "open") continue;
+      r.status = "resolved";
+      r.decision = decision;
+      r.resolvedAt = new Date(at);
+      n++;
+    }
+    return n;
+  }
+
+  async getStanding(accountId: string): Promise<Standing | null> {
+    const s = this.s.standings.get(accountId);
+    return s ? copy(s) : null;
+  }
+
+  async putStanding(st: Standing): Promise<void> {
+    this.needAccount(st.accountId);
+    if (st.warningLevel < 0 || st.forfeitLevel < 0 || st.warningFloor < 0 || st.warningFloor > st.warningLevel) {
+      throw new StoreConflictError("account_standing_check");
+    }
+    this.s.standings.set(st.accountId, copy(st));
+  }
+
+  async addSanction(sanction: Omit<Sanction, "id">): Promise<Sanction> {
+    this.needAccount(sanction.accountId);
+    if (sanction.matchId !== null && !this.s.matches.has(sanction.matchId)) throw new StoreConflictError("sanctions_match_id_fkey");
+    if (sanction.level < 1 || sanction.waitMinutes < 0) throw new StoreConflictError("sanctions_check");
+    const row: Sanction = { id: ++this.s.sanctionSeq, ...copy(sanction) };
+    this.s.sanctions.push(row);
+    return copy(row);
+  }
+
+  async listSanctions(accountId: string): Promise<Sanction[]> {
+    return this.s.sanctions.filter((x) => x.accountId === accountId).map(copy);
+  }
+
+  async markSanctionsSeen(accountId: string, at: Date): Promise<void> {
+    for (const x of this.s.sanctions) if (x.accountId === accountId && x.seenAt === null) x.seenAt = new Date(at);
+  }
+
+  async listLivesOfAccount(accountId: string): Promise<Life[]> {
+    return [...this.s.lives.values()]
+      .filter((l) => l.accountId === accountId)
+      .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.id.localeCompare(b.id))
+      .map(copy);
+  }
+
   async countPraisesTo(accountId: string): Promise<number> {
     return this.s.praises.filter((p) => p.toAccount === accountId).length;
   }
@@ -460,6 +532,14 @@ class MemoryTx implements Tx {
 
   async listChatMessages(matchId: string): Promise<ChatRecord[]> {
     return this.s.chat.filter((m) => m.matchId === matchId).map(copy);
+  }
+
+  async listChatOfAccount(accountId: string, since: Date, limit: number): Promise<ChatRecord[]> {
+    return this.s.chat
+      .filter((m) => m.accountId === accountId && m.createdAt > since)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id)
+      .slice(0, limit)
+      .map(copy);
   }
 
   async addChatHold(hold: ChatHold): Promise<void> {

@@ -265,7 +265,8 @@ export type RoomView =
 
 /** 試合の結果のまとめ（人生のお金の処理と、DBへの保存に使う） */
 export type MatchSummary = {
-  seats: { playerId: string; seat: number; money: number; bot: boolean; resident?: boolean }[];
+  /** forfeited：棄権した（3ゲーム続けて不在＝締め切りまでに何も入力していない。0円を入れた・確定したは不在ではない） */
+  seats: { playerId: string; seat: number; money: number; bot: boolean; resident?: boolean; forfeited?: boolean }[];
   draw: boolean;
   bonusTotalYen: number;
   remainderYen: number;
@@ -1148,7 +1149,14 @@ export class Room {
     const match = this.match;
     if (!match) return null;
     return {
-      seats: this.players.map((p) => ({ playerId: p.id, seat: p.seat, money: match.seats[p.seat]?.money ?? 0, bot: p.bot !== null, resident: p.resident })),
+      seats: this.players.map((p) => ({
+        playerId: p.id,
+        seat: p.seat,
+        money: match.seats[p.seat]?.money ?? 0,
+        bot: p.bot !== null,
+        resident: p.resident,
+        forfeited: match.seats[p.seat]?.forfeited === true,
+      })),
       draw: match.draw,
       bonusTotalYen: match.bonusTotalYen,
       remainderYen: match.remainderYen,
