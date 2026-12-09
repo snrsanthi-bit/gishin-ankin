@@ -56,7 +56,7 @@ describe("HTTP（仮ログインあり）", () => {
 
     const me = await fetch(`${base}/api/me`, { headers: { cookie } });
     assert.equal(me.status, 200);
-    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false, life: null });
+    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false, life: null, standing: null, admin: false });
 
     const out = await postJson(`${base}/auth/logout`, {}, cookie);
     assert.equal(out.status, 200);
@@ -177,7 +177,7 @@ describe("HTTP（Discord でログイン）", () => {
     assert.ok(session.length > 4);
 
     const me = await fetch(`${base}/api/me`, { headers: { cookie: session } });
-    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false, life: null });
+    assert.deepEqual(await me.json(), { account: { displayName: "たろう" }, playing: false, life: null, standing: null, admin: false });
 
     // 同じ Discord アカウントでもう一度ログインすると、同じアカウント
     const again = await get("/auth/discord/callback?code=good&state=state-1", "oauth_state=state-1");
@@ -334,4 +334,67 @@ describe("HTTP（本番：Bot のログインと、ビルドした画面）", ()
     assert.equal((await fetch(`${base}/api/nope`)).status, 404);
     assert.equal((await fetch(`${base}/api/me`)).status, 401);
   });
+});
+
+test("運営の画面：ADMIN に入っている人だけが開け、それ以外には「見つかりません」。判断すると本人に知らせが届く", async () => {
+  const store = new MemoryStore();
+  const auth = new AuthService(store);
+  const { StandingService } = await import("./life/standing.ts");
+  const { AdminService } = await import("./life/admin.ts");
+  const { Moderation } = await import("./life/moderation.ts");
+  const standing = new StandingService(store);
+  const server = createServer(
+    createHttpHandler({
+      auth,
+      devLogin: true,
+      secureCookie: false,
+      standing,
+      admin: new AdminService(store, standing),
+      isAdmin: (a) => a.discordId === "dev:うんえい",
+    }),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const op = cookieOf(await postJson(`${base}/auth/dev`, { name: "うんえい" }));
+    const user = cookieOf(await postJson(`${base}/auth/dev`, { name: "はなこ" }));
+    await postJson(`${base}/auth/dev`, { name: "ゆう" });
+    const ids = await store.tx(async (tx) => ({
+      hanako: (await tx.findAccountByDiscordId("dev:はなこ"))!.id,
+      yu: (await tx.findAccountByDiscordId("dev:ゆう"))!.id,
+    }));
+    await store.tx((tx) =>
+      tx.createMatch({ id: "m1", kind: "real", status: "finished", startedAt: new Date(), endedAt: new Date(), draw: false, bonusTotalYen: 0, remainderYen: 0, record: { v: 1, games: [] } }),
+    );
+    await new Moderation(store).react("report", "m1", ids.yu, ids.hanako, 2, new Date());
+
+    assert.equal((await fetch(`${base}/api/admin/cases`, { headers: { cookie: user } })).status, 404);
+    assert.equal((await fetch(`${base}/api/admin/cases`)).status, 404);
+    assert.equal(((await (await fetch(`${base}/api/me`, { headers: { cookie: op } })).json()) as { admin: boolean }).admin, true);
+
+    const cases = (await (await fetch(`${base}/api/admin/cases`, { headers: { cookie: op } })).json()) as { cases: { accountId: string; reporters: number }[] };
+    assert.deepEqual(cases.cases.map((c) => [c.accountId, c.reporters]), [[ids.hanako, 1]]);
+    const detail = await fetch(`${base}/api/admin/case?match=m1&account=${ids.hanako}`, { headers: { cookie: op } });
+    assert.equal(detail.status, 200);
+
+    assert.equal((await postJson(`${base}/api/admin/decide`, { matchId: "m1", accountId: ids.hanako, decision: "ban" }, op)).status, 400);
+    assert.equal((await postJson(`${base}/api/admin/decide`, { matchId: "m1", accountId: ids.hanako, decision: "warning", waitMinutes: -1 }, op)).status, 400);
+    assert.equal((await postJson(`${base}/api/admin/decide`, { matchId: "m1", accountId: ids.hanako, decision: "warning" }, user)).status, 404);
+    const ok = await postJson(`${base}/api/admin/decide`, { matchId: "m1", accountId: ids.hanako, decision: "warning", waitMinutes: 30, note: "暴言" }, op);
+    assert.equal(ok.status, 200);
+    assert.equal((await postJson(`${base}/api/admin/decide`, { matchId: "m1", accountId: ids.hanako, decision: "warning" }, op)).status, 409);
+
+    const me = (await (await fetch(`${base}/api/me`, { headers: { cookie: user } })).json()) as {
+      standing: { blockedReason: string; notices: { kind: string; note: string }[] };
+      admin: boolean;
+    };
+    assert.equal(me.admin, false);
+    assert.equal(me.standing.blockedReason, "warning");
+    assert.deepEqual(me.standing.notices.map((n) => [n.kind, n.note]), [["warning", "暴言"]]);
+    assert.equal((await postJson(`${base}/api/standing/seen`, {}, user)).status, 200);
+    const again = (await (await fetch(`${base}/api/me`, { headers: { cookie: user } })).json()) as { standing: { notices: unknown[] } };
+    assert.deepEqual(again.standing.notices, []);
+  } finally {
+    server.close();
+  }
 });

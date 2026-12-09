@@ -347,3 +347,48 @@ test("Bot住人：1人で待っていると、少し待ってから空いた席�
   }
   assert.equal(residents.busyCount, 0);
 });
+
+test("本番で棄権した人（3ゲーム続けて不在）は、試合のあとに棄権カウンターが上がる。棄権していない人は上がらない", async () => {
+  const forfeits: string[] = [];
+  const { hub, conns } = await setup((lives, archive) => ({
+    checkEntry: (id) => lives.checkEntry(id),
+    startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
+    finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+    finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
+    saveChat: (chat) => archive.saveChat(chat),
+    recordForfeit: async (accountId, matchId) => {
+      forfeits.push(`${accountId}@${matchId}`);
+    },
+  }));
+  let now = T0;
+  for (const c of conns) await hub.handle(c, JSON.stringify({ type: "join" }), now);
+  await hub.idle();
+  for (let g = 0; g < 10; g++) {
+    for (const c of conns.slice(0, 3)) {
+      await hub.handle(c, JSON.stringify({ type: "input", amount: 1 }), now);
+      await hub.handle(c, JSON.stringify({ type: "confirm", confirmed: true }), now);
+    }
+    now += DEFAULT_ROOM_CONFIG.thinkMs + 1000;
+    hub.tick(now);
+    await hub.idle();
+  }
+  const view = conns[0]?.last("view")?.view;
+  assert.ok(view && view.phase === "finished");
+  assert.deepEqual(forfeits, ["d@m1"]);
+});
+
+test("試合を探せない理由（処分・棄権の待ち時間）があれば、待ち行列に入れない", async () => {
+  const { conns, send } = await setup((lives, archive) => ({
+    checkEntry: async (id) => (id === "a" ? "棄権が続いたため、あと10分は試合を探せません" : lives.checkEntry(id)),
+    startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
+    finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
+    startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
+    finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
+    saveChat: (chat) => archive.saveChat(chat),
+  }));
+  const a = conns[0] as FakeConn;
+  await send(a, { type: "join" });
+  assert.equal(a.last("error")?.message, "棄権が続いたため、あと10分は試合を探せません");
+  assert.equal(a.last("queue"), undefined);
+});

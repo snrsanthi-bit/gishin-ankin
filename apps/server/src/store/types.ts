@@ -161,6 +161,41 @@ export type Report = {
   resolvedAt: Date | null;
 };
 
+/**
+ * 処分と棄権の段階（決定事項8章・10章）。アカウントにつき1行。人生をまたいで引き継ぐ。
+ * 段階は違反・棄権をした時点のもの。日がたって下がる分は、読むたびに計算する（standing.ts）
+ */
+export type Standing = {
+  accountId: string;
+  warningLevel: number;
+  /** 重大な違反で決まった、下がらない段階 */
+  warningFloor: number;
+  warningAt: Date | null;
+  forfeitLevel: number;
+  forfeitAt: Date | null;
+  /** この時刻まで試合を探せない */
+  blockedUntil: Date | null;
+  blockedReason: "warning" | "forfeit" | null;
+};
+
+export type SanctionKind = "warning" | "serious" | "forfeit";
+
+/** 処分・棄権の記録 */
+export type Sanction = {
+  id: number;
+  accountId: string;
+  kind: SanctionKind;
+  /** この記録で上がったあとの段階 */
+  level: number;
+  waitMinutes: number;
+  matchId: string | null;
+  /** 本人に見せる理由（運営が書く） */
+  note: string | null;
+  createdAt: Date;
+  /** 本人が知らせを見た時刻 */
+  seenAt: Date | null;
+};
+
 export type ChatHold = {
   matchId: string;
   reason: string;
@@ -271,6 +306,9 @@ export interface Tx {
   listChatMessages(matchId: string): Promise<ChatRecord[]>;
   addChatHold(hold: ChatHold): Promise<void>;
 
+  /** そのアカウントのチャット（since より後、新しい順に limit 件） */
+  listChatOfAccount(accountId: string, since: Date, limit: number): Promise<ChatRecord[]>;
+
   // 賞賛・通報（同じ試合で同じ相手へ2回目は StoreConflictError）
   addPraise(praise: Praise): Promise<void>;
 
@@ -278,6 +316,25 @@ export interface Tx {
   getBgm(scene: string): Promise<{ title: string; data: Uint8Array } | null>;
   putBgm(scene: string, title: string, data: Uint8Array, at: Date): Promise<void>;
   addReport(report: Report): Promise<void>;
+  /** 通報（status を指定すればその状態だけ）。新しい順に limit 件 */
+  listReports(status: Report["status"] | null, limit: number): Promise<Report[]>;
+  /** ある試合で、ある相手への通報すべて（来た順） */
+  listReportsAbout(matchId: string, toAccount: string): Promise<Report[]>;
+  /** 確認待ちの通報を対応済みにする。変えた数を返す */
+  resolveReports(matchId: string, toAccount: string, decision: string, at: Date): Promise<number>;
+
+  // 処分と棄権
+  /** まだ行がなければ null */
+  getStanding(accountId: string): Promise<Standing | null>;
+  /** なければ作る */
+  putStanding(standing: Standing): Promise<void>;
+  addSanction(sanction: Omit<Sanction, "id">): Promise<Sanction>;
+  /** 古い順 */
+  listSanctions(accountId: string): Promise<Sanction[]>;
+  /** まだ見ていない知らせを、見たことにする */
+  markSanctionsSeen(accountId: string, at: Date): Promise<void>;
+  /** そのアカウントの人生（始まった順。運営が履歴を見るため） */
+  listLivesOfAccount(accountId: string): Promise<Life[]>;
   /** そのアカウントが受けた賞賛の数（人生をまたいで数える） */
   countPraisesTo(accountId: string): Promise<number>;
   /** before より前のチャットを消す。期限内（now より後、または期限なし）の印がある試合の分は残す */

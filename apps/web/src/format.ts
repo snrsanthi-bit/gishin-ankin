@@ -69,3 +69,19 @@ export function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/** 待ち時間（分）を「10分」「2時間」「3日」のように。0なら空 */
+export function waitText(minutes: number): string {
+  if (minutes <= 0) return "";
+  if (minutes < 60) return `${Math.ceil(minutes)}分`;
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 48) return `${hours}時間`;
+  return `${Math.ceil(hours / 24)}日`;
+}
+
+/** 今から until（ISO）までの残りを「あと12分」のように。過ぎていれば null */
+export function waitLeft(until: string | null, now: number): string | null {
+  if (!until) return null;
+  const ms = Date.parse(until) - now;
+  return ms > 0 ? `あと${waitText(ms / 60_000)}` : null;
+}

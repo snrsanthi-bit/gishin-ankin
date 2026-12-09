@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { borrowFor, clockwise, elapsed, skyStage, feeBreakdown, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan } from "./format.ts";
+import { borrowFor, clockwise, elapsed, skyStage, feeBreakdown, man, parseAmount, remainingSec, seatLabel, seatShape, signedMan, waitLeft, waitText } from "./format.ts";
 
 test("円を万円で表示する", () => {
   assert.equal(man(750000), "75万");
@@ -59,4 +59,16 @@ test("経過時間", () => {
   assert.equal(elapsed(35_900), "0:35");
   assert.equal(elapsed(725_000), "12:05");
   assert.equal(elapsed(-5), "0:00");
+});
+
+test("待ち時間を分・時間・日で出す", () => {
+  assert.equal(waitText(0), "");
+  assert.equal(waitText(10), "10分");
+  assert.equal(waitText(9.2), "10分");
+  assert.equal(waitText(90), "2時間");
+  assert.equal(waitText(7 * 24 * 60), "7日");
+  const now = Date.parse("2026-12-09T00:00:00Z");
+  assert.equal(waitLeft("2026-12-09T00:30:00Z", now), "あと30分");
+  assert.equal(waitLeft("2026-12-08T23:00:00Z", now), null);
+  assert.equal(waitLeft(null, now), null);
 });
