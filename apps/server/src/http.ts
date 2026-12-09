@@ -148,6 +148,7 @@ export function createHttpHandler(options: HttpOptions): HttpHandler {
               decision,
               waitMinutes: typeof wait === "number" ? wait : null,
               note: typeof v["note"] === "string" ? v["note"] : null,
+              by: account.displayName,
             },
             now(),
           );

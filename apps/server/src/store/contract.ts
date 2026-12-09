@@ -3,6 +3,8 @@
  */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
+import { AdminService } from "../life/admin.ts";
+import { StandingService } from "../life/standing.ts";
 import { StoreConflictError, type Account, type Life, type Match, type MatchSeat, type Store } from "./types.ts";
 
 export type StoreFactory = {
@@ -620,6 +622,44 @@ export function storeContract(name: string, factory: StoreFactory): void {
         assert.deepEqual(await store.tx((tx) => tx.getStanding("acc-1")), next);
         await assert.rejects(store.tx((tx) => tx.putStanding({ ...st, warningFloor: 3 })), conflict);
         await assert.rejects(store.tx((tx) => tx.putStanding({ ...st, accountId: "acc-9" })), conflict);
+      });
+
+      test("段階を固定して読む：行がなければ空の行を作る。同時に2つ書き換えても取りこぼさない", async () => {
+        await seed(1);
+        const first = await store.tx((tx) => tx.lockStanding("acc-1"));
+        assert.deepEqual([first.warningLevel, first.forfeitLevel, first.blockedUntil], [0, 0, null]);
+        // 2つのトランザクションが、固定して読む → 少し待つ → 1つ上げて書く。固定しなければ両方が0を読み、1で終わる
+        const raise = () =>
+          store.tx(async (tx) => {
+            const st = await tx.lockStanding("acc-1");
+            await new Promise((r) => setTimeout(r, 30));
+            await tx.putStanding({ ...st, warningLevel: st.warningLevel + 1 });
+          });
+        await Promise.all([raise(), raise()]);
+        assert.equal((await store.tx((tx) => tx.getStanding("acc-1")))?.warningLevel, 2);
+        await assert.rejects(store.tx((tx) => tx.lockStanding("acc-9")), conflict);
+      });
+
+      test("2人の運営が同じ事案を同時に判断しても、処分は1回だけ（段階は1つしか上がらない）", async () => {
+        await seed(3);
+        await store.tx(async (tx) => {
+          await tx.createMatch(match("m1"));
+          for (const from of [1, 2]) {
+            await tx.addReport({ matchId: "m1", fromAccount: `acc-${from}`, toAccount: "acc-3", seat: 2, status: "open", decision: null, createdAt: at(from), resolvedAt: null });
+          }
+        });
+        const admin = new AdminService(store, new StandingService(store));
+        const results = await Promise.all([
+          admin.decide({ matchId: "m1", accountId: "acc-3", decision: "warning", by: "運営A" }, at(10)),
+          admin.decide({ matchId: "m1", accountId: "acc-3", decision: "warning", by: "運営B" }, at(10)),
+        ]);
+        assert.equal(results.filter((r) => r === null).length, 1, "どちらか一方だけが判断できる");
+        assert.match(results.find((r) => r !== null) ?? "", /対応済み/);
+        assert.equal((await store.tx((tx) => tx.getStanding("acc-3")))?.warningLevel, 1);
+        assert.equal((await store.tx((tx) => tx.listSanctions("acc-3"))).length, 1);
+        const cases = await admin.cases();
+        assert.deepEqual(cases.map((c) => [c.reporters, c.status]), [[2, "resolved"]]);
+        assert.match(cases[0]?.decision ?? "", /^警告（段階1、待ち時間0分）［判断：運営[AB]］$/);
       });
 
       test("処分の記録を足して古い順に読み、知らせを見たことにできる", async () => {

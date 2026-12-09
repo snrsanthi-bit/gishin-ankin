@@ -328,6 +328,11 @@ export interface Tx {
   getStanding(accountId: string): Promise<Standing | null>;
   /** なければ作る */
   putStanding(standing: Standing): Promise<void>;
+  /**
+   * 段階を固定して読む（行がなければ空の行を作ってから）。同じアカウントの段階を読み書きする別のトランザクションは、
+   * このトランザクションが終わるまで待つ。処分・棄権を同時に2つ処理して、段階を取りこぼさないために使う
+   */
+  lockStanding(accountId: string): Promise<Standing>;
   addSanction(sanction: Omit<Sanction, "id">): Promise<Sanction>;
   /** 古い順 */
   listSanctions(accountId: string): Promise<Sanction[]>;

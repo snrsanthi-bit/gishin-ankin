@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Hub, type Conn, type LifeGate } from "./hub.ts";
 import { Archive } from "./life/archive.ts";
-import { LifeService } from "./life/service.ts";
+import { LifeService, type LifeServiceOptions } from "./life/service.ts";
+import { StandingService } from "./life/standing.ts";
 import { Moderation } from "./life/moderation.ts";
 import type { ServerMessage } from "./protocol.ts";
 import { DEFAULT_ROOM_CONFIG } from "./room.ts";
@@ -32,9 +33,9 @@ class FakeConn implements Conn {
 const T0 = Date.parse("2026-11-30T00:00:00Z");
 const IDS = ["a", "b", "c", "d"];
 
-async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate) {
+async function setup(gate?: (lives: LifeService, archive: Archive) => LifeGate, lifeOptions: LifeServiceOptions = {}) {
   const store = new MemoryStore();
-  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules, { startCash: 300, starterItems: ["mirror"], tutorial: false });
+  const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules, { startCash: 300, starterItems: ["mirror"], tutorial: false, ...lifeOptions });
   const archive = new Archive(store);
   const moderation = new Moderation(store);
   await store.tx(async (tx) => {
@@ -348,19 +349,14 @@ test("Bot住人：1人で待っていると、少し待ってから空いた席�
   assert.equal(residents.busyCount, 0);
 });
 
-test("本番で棄権した人（3ゲーム続けて不在）は、試合のあとに棄権カウンターが上がる。棄権していない人は上がらない", async () => {
-  const forfeits: string[] = [];
-  const { hub, conns } = await setup((lives, archive) => ({
-    checkEntry: (id) => lives.checkEntry(id),
-    startMatch: (matchId, kind, players, now) => lives.startMatch(matchId, kind, players, now),
-    finishMatch: (matchId, summary, now) => lives.finishMatch(matchId, summary, now),
-    startPractice: (matchId, seats, now) => lives.startPractice(matchId, seats, now),
-    finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
-    saveChat: (chat) => archive.saveChat(chat),
-    recordForfeit: async (accountId, matchId) => {
-      forfeits.push(`${accountId}@${matchId}`);
+test("本番で棄権した人（3ゲーム続けて不在）は、試合後の処理と同じトランザクションで棄権カウンターが上がる。棄権していない人は上がらない", async () => {
+  // applyForfeit は渡されたトランザクションだけを使う（StandingService のストアは使わない）
+  const standing = new StandingService(new MemoryStore());
+  const { hub, conns, store } = await setup(undefined, {
+    onForfeit: async (tx, accountId, matchId, now) => {
+      await standing.applyForfeit(tx, accountId, matchId, now);
     },
-  }));
+  });
   let now = T0;
   for (const c of conns) await hub.handle(c, JSON.stringify({ type: "join" }), now);
   await hub.idle();
@@ -375,7 +371,37 @@ test("本番で棄権した人（3ゲーム続けて不在）は、試合のあ�
   }
   const view = conns[0]?.last("view")?.view;
   assert.ok(view && view.phase === "finished");
-  assert.deepEqual(forfeits, ["d@m1"]);
+  const sanctions = await store.tx(async (tx) => ({
+    d: (await tx.listSanctions("d")).map((x) => [x.kind, x.level, x.matchId]),
+    a: await tx.listSanctions("a"),
+  }));
+  assert.deepEqual(sanctions, { d: [["forfeit", 1, "m1"]], a: [] });
+});
+
+test("棄権を記録できなければ、試合後の処理もまとめて取り消す（試合は終わったのに棄権が数えられていない、を起こさない）", async () => {
+  const { hub, conns, store } = await setup(undefined, {
+    onForfeit: async () => {
+      throw new Error("記録できない");
+    },
+  });
+  const error = console.error;
+  console.error = () => {};
+  try {
+    let now = T0;
+    for (const c of conns) await hub.handle(c, JSON.stringify({ type: "join" }), now);
+    await hub.idle();
+    for (let g = 0; g < 10; g++) {
+      for (const c of conns.slice(0, 3)) await hub.handle(c, JSON.stringify({ type: "confirm", confirmed: true }), now);
+      now += DEFAULT_ROOM_CONFIG.thinkMs + 1000;
+      hub.tick(now);
+      await hub.idle();
+    }
+  } finally {
+    console.error = error;
+  }
+  // 試合は進行中のまま残る（次の起動で無効になり、入場前に戻る）。人生のお金も試合後の処理の前のまま
+  assert.equal((await store.tx((tx) => tx.getMatch("m1")))?.status, "in_progress");
+  assert.equal((await store.tx((tx) => tx.findAliveLife("a")))?.currentMatchId, "m1");
 });
 
 test("試合を探せない理由（処分・棄権の待ち時間）があれば、待ち行列に入れない", async () => {

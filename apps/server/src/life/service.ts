@@ -52,6 +52,11 @@ export type LifeServiceOptions = {
   market?: MarketConfig;
   /** 採掘する種類を決める乱数（0 以上 1 未満） */
   random?: () => number;
+  /**
+   * 本番で棄権した人間を記録する（棄権カウンター。standing.ts の applyForfeit）。
+   * 試合後の処理と同じトランザクションで呼ぶので、試合が終わったのに棄権が数えられていない、ということが起きない
+   */
+  onForfeit?: (tx: Tx, accountId: string, matchId: string, now: Date) => Promise<void>;
 };
 
 /** 画面に出す鉱石の情報（ロビーの棚） */
@@ -73,6 +78,7 @@ export class LifeService {
   private readonly random: () => number;
   private readonly starterItems: readonly ItemId[];
   private readonly tutorial: boolean;
+  private readonly onForfeit: LifeServiceOptions["onForfeit"] | null;
 
   constructor(store: Store, rules: RulesConfig, options: LifeServiceOptions = {}) {
     this.store = store;
@@ -83,6 +89,7 @@ export class LifeService {
     this.random = options.random ?? Math.random;
     this.starterItems = options.starterItems ?? [];
     this.tutorial = options.tutorial ?? true;
+    this.onForfeit = options.onForfeit ?? null;
   }
 
   /** チュートリアルの段階：まだ1試合もしていなければ試合から。終えたら、鏡を買うまで */
@@ -534,6 +541,12 @@ export class LifeService {
           debt: result.life.debt,
           interestAccYen: result.life.interestAccYen,
         });
+      }
+      // 本番で棄権した人間（住人・Botは除く）の棄権カウンターを上げる。チュートリアルは数えない
+      if (kind === "real" && this.onForfeit) {
+        for (const s of summary.seats) {
+          if (s.forfeited && !s.bot) await this.onForfeit(tx, s.playerId, matchId, now);
+        }
       }
       return out;
     });

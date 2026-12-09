@@ -356,6 +356,24 @@ class MemoryTx implements Tx {
     this.s.standings.set(st.accountId, copy(st));
   }
 
+  async lockStanding(accountId: string): Promise<Standing> {
+    this.needAccount(accountId);
+    const s = this.s.standings.get(accountId);
+    if (s) return copy(s);
+    const empty: Standing = {
+      accountId,
+      warningLevel: 0,
+      warningFloor: 0,
+      warningAt: null,
+      forfeitLevel: 0,
+      forfeitAt: null,
+      blockedUntil: null,
+      blockedReason: null,
+    };
+    this.s.standings.set(accountId, copy(empty));
+    return empty;
+  }
+
   async addSanction(sanction: Omit<Sanction, "id">): Promise<Sanction> {
     this.needAccount(sanction.accountId);
     if (sanction.matchId !== null && !this.s.matches.has(sanction.matchId)) throw new StoreConflictError("sanctions_match_id_fkey");

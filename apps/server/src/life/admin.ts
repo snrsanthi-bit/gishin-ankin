@@ -64,6 +64,8 @@ export class AdminService {
     return this.store.tx(async (tx) => {
       const reports = [...(await tx.listReports("open", 1000)), ...(await tx.listReports("resolved", 300))];
       const byKey = new Map<string, ReportCase>();
+      // 通報した人（同じ人の通報は DB の主キーで1件にしかならないが、数えるのは人数なので念のため人で数える）
+      const reportersOf = new Map<string, Set<string>>();
       const names = new Map<string, string>();
       const nameOf = async (id: string) => {
         if (!names.has(id)) names.set(id, (await tx.getAccount(id))?.displayName ?? "（不明）");
@@ -72,6 +74,9 @@ export class AdminService {
       for (const r of reports) {
         const key = `${r.matchId}\u0000${r.toAccount}`;
         const at = r.createdAt.toISOString();
+        const who = reportersOf.get(key) ?? new Set<string>();
+        who.add(r.fromAccount);
+        reportersOf.set(key, who);
         const c = byKey.get(key);
         if (!c) {
           byKey.set(key, {
@@ -87,7 +92,7 @@ export class AdminService {
           });
           continue;
         }
-        c.reporters++;
+        c.reporters = who.size;
         if (r.status === "open") c.status = "open";
         if (at < c.firstAt) c.firstAt = at;
         if (at > c.lastAt) c.lastAt = at;
@@ -165,19 +170,29 @@ export class AdminService {
     });
   }
 
-  /** 判断する。確認待ちの通報がなければ（もう誰かが対応した）理由を返す */
+  /**
+   * 判断する。確認待ちの通報がなければ（もう誰かが対応した）理由を返す。
+   * 2人の運営が同じ事案を同時に判断しても、処分は1回だけ：最初に通報された人の段階を固定（lockStanding）してから
+   * 確認待ちかを読むので、あとの判断は先の判断が終わるまで待ち、終わったあとの状態（対応済み）を読む。
+   * by：判断した運営の名前（通報の記録の判断の欄に残す）
+   */
   async decide(
-    input: { matchId: string; accountId: string; decision: Decision; waitMinutes?: number | null; note?: string | null },
+    input: { matchId: string; accountId: string; decision: Decision; waitMinutes?: number | null; note?: string | null; by?: string | null },
     now: Date,
   ): Promise<string | null> {
     return this.store.tx(async (tx) => {
+      await tx.lockStanding(input.accountId);
       const open = (await tx.listReportsAbout(input.matchId, input.accountId)).filter((r) => r.status === "open");
       if (open.length === 0) return "確認待ちの通報はありません（もう対応済みです）";
       const sanction = await this.standing.decide(tx, input, now);
-      const text = sanction
+      const what = sanction
         ? `${sanction.kind === "serious" ? "重大な違反" : "警告"}（段階${sanction.level}、待ち時間${sanction.waitMinutes}分）${sanction.note ? `：${sanction.note}` : ""}`
         : "違反なし";
-      await tx.resolveReports(input.matchId, input.accountId, text, now);
+      const text = input.by ? `${what}［判断：${input.by}］` : what;
+      // 段階を固定しているので、ここで0件になることはないはず。なったら処分ごと取り消す（トランザクションを戻す）
+      if ((await tx.resolveReports(input.matchId, input.accountId, text, now)) === 0) {
+        throw new Error("通報を対応済みにできませんでした");
+      }
       return null;
     });
   }

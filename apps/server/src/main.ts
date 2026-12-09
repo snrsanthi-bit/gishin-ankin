@@ -66,12 +66,17 @@ const auth = new AuthService(store);
 const discordConfig = discordConfigFromEnv(env);
 const discord = discordConfig ? new DiscordOAuth(discordConfig) : null;
 
-const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules);
+const standing = new StandingService(store);
+// 本番の棄権は、試合後の処理と同じトランザクションで数える
+const lives = new LifeService(store, DEFAULT_ROOM_CONFIG.rules, {
+  onForfeit: async (tx, accountId, matchId, now) => {
+    await standing.applyForfeit(tx, accountId, matchId, now);
+  },
+});
 const profiles = new ProfileService(store);
 const bgm = new BgmLibrary(store);
 const archive = new Archive(store);
 const moderation = new Moderation(store);
-const standing = new StandingService(store);
 const admin = new AdminService(store, standing);
 
 // 前回止まったときに終わっていなかった試合を無効にし、入場前の状態に戻す
@@ -96,9 +101,6 @@ const hub = new Hub({
     finishPractice: (matchId, summary, now) => lives.finishPractice(matchId, summary, now),
     saveChat: (chat) => archive.saveChat(chat),
     react: (kind, matchId, from, to, seat, now) => moderation.react(kind, matchId, from, to, seat, now),
-    recordForfeit: async (accountId, matchId, now) => {
-      await standing.recordForfeit(accountId, matchId, now);
-    },
   },
 });
 
