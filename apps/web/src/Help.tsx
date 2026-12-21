@@ -271,6 +271,25 @@ function Credits() {
           <li>部屋の絵：Google Stitch で AI 生成</li>
         </ul>
       </section>
+      <section>
+        <h3>協力者</h3>
+        <ul>
+          <li>
+            もー（
+            <a href="https://x.com/moo_v_zz" target="_blank" rel="noreferrer">
+              @moo_v_zz
+            </a>
+            ）
+          </li>
+          <li>
+            さか（
+            <a href="https://x.com/Saka_Poppo" target="_blank" rel="noreferrer">
+              @Saka_Poppo
+            </a>
+            ）
+          </li>
+        </ul>
+      </section>
     </article>
   );
 }
